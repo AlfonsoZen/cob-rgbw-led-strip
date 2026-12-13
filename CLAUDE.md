@@ -126,17 +126,20 @@ DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermedi
 - **HyperHDR** (Windows nativo, `localhost:8090`) captura la pantalla y muestrea zonas según el
   layout. Calibración: temperatura R/G/B 1 / 0.92 / 0.75, umbral de retroiluminación 0,
   detector de barras negras activo, salida continua activa.
-- **Layout** = "pantalla extendida" solo en las 3 centrales: halo de arriba (mitad superior de
-  la pantalla), detrás del monitor (fila por fila), halo de abajo (mitad inferior). Laterales y
-  excedente apagados. Geometría en `src/ambilight/geometry.ts`; generar con
-  `node scripts/hyperhdr-layout.ts --halo-top=10` (fila 10 = mitad del amarillo de la regla).
+- **Layout** (modo `split`) solo en las 3 centrales: halo de arriba **hasta el techo** (mitad
+  superior de la pantalla), detrás del monitor (fila por fila), halo de abajo (mitad inferior).
+  Laterales y excedente apagados. Geometría en `src/ambilight/geometry.ts`; generar con
+  `node scripts/hyperhdr-layout.ts --halo-top=0`. Probados y descartados por el usuario: halo
+  corto (`--halo-top=10`/`14`) y modo `full` (cada central recorre la pantalla completa).
 - **Intermediario** `src/ambilight/proxy.ts`: aplica una caída de brillo cuadrática en los halos
   (simula la luz rebotando en la pared) y apaga los LEDs que quedan bajo 6/255 (a ese nivel el
   WS2811 deforma el tono). El usuario probó y **descartó** una caída lineal con piso fijo
   (`--floor`): prefiere la caída dinámica hasta negro.
 - **Arranque**: tarea programada de Windows "Ambilight proxy" (al iniciar sesión), instalada con
-  `scripts/install-ambilight-windows.ps1` (copia a `%LOCALAPPDATA%\ambilight`, se reinicia sola
-  si se cae, log en `ambilight.log`). **Tras cambiar `src/ambilight/` hay que reinstalar.**
+  `scripts/install-ambilight-windows.ps1 -HaloTop 0` (copia a `%LOCALAPPDATA%\ambilight`, se
+  reinicia sola si se cae, log en `ambilight.log`). **Tras cambiar `src/ambilight/` hay que
+  reinstalar**, y `-HaloTop` debe coincidir con el `--halo-top` del layout de HyperHDR.
+  HyperHDR arranca por `HKCU\...\Run` (entrada "HyperHDR").
 - **No subir de 115200 baud**: a 230400+ el lector serial de WLED pierde bytes, se desincroniza
   y se traba hasta reiniciar el ESP32.
 - **Netflix/Claro Video**: solo se capturan con la aceleración por hardware del navegador

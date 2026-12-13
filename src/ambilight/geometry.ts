@@ -97,13 +97,32 @@ function centralRegion(row: number, z: Zones): { vmin: number; vmax: number } | 
   return { vmin: round((row - z.monTop) / n), vmax: round((row - z.monTop + 1) / n) };
 }
 
+/**
+ * Modo de muestreo vertical de las centrales:
+ * - `split`: halos = promedio de la mitad superior/inferior, monitor fila por fila.
+ * - `full`: todas las filas encendidas (haloTop..haloEnd) recorren la pantalla completa de
+ *   arriba a abajo, proporcionalmente.
+ */
+export type LayoutMode = 'split' | 'full';
+
+/** Zona de pantalla en modo `full`: la franja [haloTop, haloEnd) cubre toda la altura. */
+function fullRegion(row: number, z: Zones): { vmin: number; vmax: number } | null {
+  if (row < z.haloTop || row >= z.haloEnd) return null;
+  const n = z.haloEnd - z.haloTop;
+  return { vmin: round((row - z.haloTop) / n), vmax: round((row - z.haloTop + 1) / n) };
+}
+
 /** Layout para HyperHDR (Hardware LED → Diseño de LED). */
-export function buildLayout(z: Zones = DEFAULT_ZONES, includeLaterals = false): HyperLed[] {
+export function buildLayout(
+  z: Zones = DEFAULT_ZONES,
+  includeLaterals = false,
+  mode: LayoutMode = 'split',
+): HyperLed[] {
   return pixelPositions().map(({ strip, row, useful }) => {
     const base = { hmin: strip.h[0], hmax: strip.h[1], group: 0 };
     let region: { vmin: number; vmax: number } | null = null;
     if (row !== null) {
-      if (!strip.lateral) region = centralRegion(row, z);
+      if (!strip.lateral) region = mode === 'full' ? fullRegion(row, z) : centralRegion(row, z);
       else if (includeLaterals) region = { vmin: round(row / useful), vmax: round((row + 1) / useful) };
     }
     return region ? { ...base, ...region } : { ...base, vmin: 0.99, vmax: 1.0, disabled: true as const };
