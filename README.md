@@ -5,8 +5,9 @@ Cinco tiras FCOB WS2811 a 24V controladas por un ESP32 con firmware **WLED Sound
 más un puente en **Node.js / TypeScript** que expone el sistema a **Alexa vía SinricPro** y
 ejecuta un **temporizador Pomodoro** visualizado en las tiras centrales.
 
-> **Estado:** especificación y documentación. El código del puente Node.js todavía no está
-> implementado en este repositorio — ver [Roadmap](#roadmap).
+> **Estado:** primer scaffold funcional del puente Node.js en `src/` (compila, arranca,
+> valida config, y se probó manualmente contra fallas de red simuladas). Falta probarlo
+> contra el ESP32 y la cuenta de SinricPro reales — ver [Roadmap](#roadmap).
 
 ---
 
@@ -273,12 +274,48 @@ curl -s http://$WLED_IP/json/state | jq '.seg[] | {id, fx, on}'
 
 ---
 
+## Lecciones aplicadas de wake-up-system
+
+El proyecto hermano (`../wake-up-system`, firmware ESP32) documentó bugs conocidos en su
+`CLAUDE.md` que son la misma clase de problema aquí, aunque el runtime sea distinto. Este
+puente se escribió para no repetirlos:
+
+- **B1 — el switch de Alexa nunca reportaba "apagado"**: acá ningún callback de SinricPro
+  devuelve `true` sin haber confirmado el cambio real en WLED (`devices/light.ts`,
+  `devices/pomodoro.ts`). Cuando el Pomodoro termina solo o se cancela, se emite
+  `sendPowerStateEvent(false)` y `sendRangeValueEvent(0)` de vuelta — si no, quedaría
+  marcado como "activo" para siempre igual que el switch del relevador.
+- **B2 — sin reconexión de red**: `wled/client.ts` reintenta con backoff acotado y
+  timeout explícito por request; `index.ts` reintenta `SinricPro.begin()` con backoff
+  exponencial en vez de crashear si la primera conexión falla (verificado manualmente:
+  ver historial de este chat, 3 intentos con 2s/4s/8s de espera sin morir el proceso).
+- **B3 — credenciales commiteadas en claro**: `.env` está en `.gitignore` desde el primer
+  commit; solo `.env.example` (con placeholders) se versiona.
+- **Adicional, no documentado en wake-up-system pero de la misma familia**: si el proceso
+  se cae a mitad de una sesión de Pomodoro, el Segment 0 quedaría atascado en el efecto de
+  progreso para siempre (nadie recordaría el snapshot original en memoria). El snapshot se
+  persiste en disco (`pomodoro/store.ts`) y se restaura al arrancar (`recoverFromDisk`,
+  verificado manualmente).
+- **Bug de interop descubierto al correr el bootstrap real** (no venía de wake-up-system,
+  pero es la misma categoría — una asunción de integración que compila pero rompe en el
+  límite real del sistema): el propio README del SDK `sinricpro` documenta
+  `import SinricPro from 'sinricpro'` como si diera el singleton, pero bajo Node ESM
+  nativo (este proyecto usa `"type": "module"`) el default export de un paquete CJS es el
+  objeto de exports completo, no `exports.default` — `SinricPro.add(...)` compila pero
+  falla en runtime. Se centralizó el acceso correcto en `src/sinric.ts`
+  (`SinricPro.getInstance()`).
+
 ## Roadmap
 
-- [ ] Cliente HTTP de la API JSON de WLED con tipos TypeScript
-- [ ] Dispositivo A: Smart Light (power, brillo, color) sobre SinricPro
-- [ ] Dispositivo B: Pomodoro (switch + range controller opcional)
-- [ ] Snapshot / restore del estado del Segment 0
-- [ ] Render de progreso con interpolación de color verde→ámbar→rojo
-- [ ] Secuencia de fin de sesión y restauración del efecto reactivo
-- [ ] Reconexión automática ante caídas de red o del ESP32
+- [x] Cliente HTTP de la API JSON de WLED con tipos TypeScript (`wled/client.ts`)
+- [x] Dispositivo A: Smart Light (power, brillo, color) sobre SinricPro
+- [x] Dispositivo B: Pomodoro (Custom Device: power + range controller)
+- [x] Snapshot / restore del estado del Segment 0, con persistencia en disco
+- [x] Render de progreso con interpolación de color verde→ámbar→rojo
+- [x] Secuencia de fin de sesión y restauración del efecto reactivo
+- [x] Reintentos con backoff ante caídas de red (WLED y conexión inicial a SinricPro)
+- [ ] Probar contra el ESP32 y la cuenta de SinricPro reales (todo lo anterior se validó
+      con mocks y fallas de red simuladas, no con hardware)
+- [ ] Reconciliación periódica del dispositivo de luces (`light.ts::reconcile`) — implementada,
+      falta confirmar en uso real que el intervalo de 15s no genere ruido de eventos
+- [ ] Tests automatizados (por ahora la validación fue manual, ver sección anterior)
