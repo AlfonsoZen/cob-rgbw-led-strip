@@ -1,0 +1,14 @@
+node_modules/
+dist/
+
+# Secretos reales: SOLO .env.example va al repo (ver B3 en wake-up-system/CLAUDE.md,
+# credenciales de SinricPro/Wi-Fi commiteadas en claro por error de origen).
+.env
+.env.*
+!.env.example
+
+# Estado runtime, no debe versionarse
+.pomodoro-session.json
+*.log
+
+.DS_Store
