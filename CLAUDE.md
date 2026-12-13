@@ -42,6 +42,23 @@ lateral(3m, 60px) → central(2m, 40px) → central(2m, 40px) → central(2m, 40
    [0..59]              [60..99]             [100..139]           [140..179]         [180..239]
 ```
 
+**✅ Dirección de datos y excedente** (prueba de píxeles extremos, 2026-12-12). Las tiras
+**no están cortadas a la medida**: laterales miden 300cm (deberían 240cm = 48px), centrales
+200cm (deberían 180cm = 36px); el sobrante está **abajo** en todas. Corte pendiente
+(próximas semanas) → el total pasará de 240 a **204 px** y habrá que actualizar WLED,
+segmentos y layout de HyperHDR.
+
+| # | Tira | Píxeles | Datos entran por | Excedente (abajo) | Útil |
+|---|---|---|---|---|---|
+| 1 | Lateral izq. | 0–59 | abajo ↑ | 0–11 | 12–59 |
+| 2 | Central izq. | 60–99 | arriba ↓ | 96–99 | 60–95 |
+| 3 | Central centro | 100–139 | abajo ↑ | 100–103 | 104–139 |
+| 4 | Central der. | 140–179 | arriba ↓ | 176–179 | 140–175 |
+| 5 | Lateral der. | 180–239 | abajo ↑ | 180–191 | 192–239 |
+
+En las tiras 1, 3 y 5 el excedente está en el extremo de **entrada** de datos: cortarlo
+implica re-soldar la entrada.
+
 - Laterales (tiras 1 y 5): orientación vertical piso-techo.
 - Centrales (tiras 2, 3 y 4): orientación vertical sobre el escritorio.
 
@@ -96,6 +113,38 @@ Alexa y manda comandos a la API JSON de WLED (`http://[WLED_IP]/json/state`).
     va de Verde → Ámbar → Rojo conforme se acaba el tiempo.
   - Al finalizar, el central respira suavemente en un color de "Descanso" y luego restaura el
     efecto de Audio Reactivo que tenía originalmente.
+
+---
+
+## 3b. Ambilight (✅ funcionando desde 2026-12-12)
+
+```
+DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermediario (Node Windows)
+                                                                  ─Adalight USB COM7 @115200→ ESP32/WLED
+```
+
+- **HyperHDR** (Windows nativo, `localhost:8090`) captura la pantalla y muestrea zonas según el
+  layout. Calibración: temperatura R/G/B 1 / 0.92 / 0.75, umbral de retroiluminación 0,
+  detector de barras negras activo, salida continua activa.
+- **Layout** = "pantalla extendida" solo en las 3 centrales: halo de arriba (mitad superior de
+  la pantalla), detrás del monitor (fila por fila), halo de abajo (mitad inferior). Laterales y
+  excedente apagados. Geometría en `src/ambilight/geometry.ts`; generar con
+  `node scripts/hyperhdr-layout.ts --halo-top=10` (fila 10 = mitad del amarillo de la regla).
+- **Intermediario** `src/ambilight/proxy.ts`: aplica una caída de brillo cuadrática en los halos
+  (simula la luz rebotando en la pared) y apaga los LEDs que quedan bajo 6/255 (a ese nivel el
+  WS2811 deforma el tono). El usuario probó y **descartó** una caída lineal con piso fijo
+  (`--floor`): prefiere la caída dinámica hasta negro.
+- **Arranque**: tarea programada de Windows "Ambilight proxy" (al iniciar sesión), instalada con
+  `scripts/install-ambilight-windows.ps1` (copia a `%LOCALAPPDATA%\ambilight`, se reinicia sola
+  si se cae, log en `ambilight.log`). **Tras cambiar `src/ambilight/` hay que reinstalar.**
+- **No subir de 115200 baud**: a 230400+ el lector serial de WLED pierde bytes, se desincroniza
+  y se traba hasta reiniciar el ESP32.
+- **Netflix/Claro Video**: solo se capturan con la aceleración por hardware del navegador
+  desactivada (el DRM entrega negro a la captura). Las apps de la Store nunca funcionan.
+- ⚠️ En la API de HyperHDR, `setconfig` **reemplaza la configuración completa** de la instancia:
+  siempre getconfig → modificar → setconfig del objeto entero → verificar.
+- Pendiente: encendido por voz (dispositivo SinricPro) y pausa durante el Pomodoro, vía
+  `lor` de WLED (`lor: 2` ignora el USB; verificado que funciona con Adalight).
 
 ---
 
