@@ -9,6 +9,7 @@ dist/
 
 # Estado runtime, no debe versionarse
 .pomodoro-session.json
+.bridge-intent.json
 *.log
 
 .DS_Store

@@ -1,8 +1,7 @@
 import { SinricProCustomDevice, type SinricProCustomDeviceType } from 'sinricpro/devices';
-import { PERIODIC_POLL } from '../sinric.js';
-import type { WledClient } from '../wled/client.js';
-import { PomodoroSession } from '../pomodoro/session.js';
-import { SessionStore } from '../pomodoro/store.js';
+import type { LedController } from '../control/controller.ts';
+import { PERIODIC_POLL } from '../sinric.ts';
+import { confirmed } from './result.ts';
 
 const TAG = '[pomodoro-device]';
 
@@ -12,35 +11,25 @@ export interface PomodoroDeviceOptions {
   defaultMinutes: number;
   minMinutes: number;
   maxMinutes: number;
-  wled: WledClient;
-  /** Compartido con el dispositivo de luces: en true mientras el Pomodoro tiene el Segment 0. */
-  suspendLightReconcile: { value: boolean };
-}
-
-export interface PomodoroDevice {
-  device: SinricProCustomDeviceType;
-  session: PomodoroSession;
+  controller: LedController;
 }
 
 /**
- * Dispositivo B — Controlador del Pomodoro (Custom Device: Power State + Range Controller).
+ * Dispositivo "Pomodoro" (Custom Device: Power State + Range Controller en minutos).
+ *   "Alexa, enciende el pomodoro"     → sesión de POMODORO_MINUTES
+ *   "Alexa, pon el pomodoro en 45"    → sesión de 45 minutos (re-arma si ya había una)
+ *   "Alexa, apaga el pomodoro"        → cancela y restaura las luces
  *
- * Lección aplicada de wake-up-system (B1): cuando la sesión termina sola
- * (se acaba el tiempo) o se cancela, se emite `sendPowerStateEvent(false)`
- * y `sendRangeValueEvent(0)` de vuelta a SinricPro. Sin esto, igual que el
- * switch momentáneo del relevador que quedaba "encendido" para Alexa para
- * siempre, este dispositivo quedaría marcado como Pomodoro activo aunque
- * ya hubiera terminado, y un "Alexa, inicia el Pomodoro" posterior podría
- * no volver a disparar el comando.
+ * Lección aplicada de wake-up-system (B1): cuando la sesión termina sola (se acaba el
+ * tiempo) o se cancela, se emite `sendPowerStateEvent(false)` y `sendRangeValueEvent(0)`
+ * de vuelta. Sin esto el dispositivo quedaría "encendido" para Alexa para siempre, y un
+ * "Alexa, enciende el pomodoro" posterior podría no volver a disparar el comando.
  */
-export function createPomodoroDevice(options: PomodoroDeviceOptions): PomodoroDevice {
-  const { deviceId, rangeInstanceId, defaultMinutes, minMinutes, maxMinutes, wled, suspendLightReconcile } = options;
-
+export function createPomodoroDevice(options: PomodoroDeviceOptions): SinricProCustomDeviceType {
+  const { deviceId, rangeInstanceId, defaultMinutes, minMinutes, maxMinutes, controller } = options;
   const device = SinricProCustomDevice(deviceId, 'POMODORO');
-  const store = new SessionStore();
 
-  const session = new PomodoroSession(wled, store, () => {
-    suspendLightReconcile.value = false;
+  controller.events.on('pomodoroEnded', () => {
     device.sendPowerStateEvent(false, PERIODIC_POLL).catch((error) => {
       console.error(`${TAG} no se pudo reportar power=false tras terminar la sesión:`, error);
     });
@@ -49,45 +38,22 @@ export function createPomodoroDevice(options: PomodoroDeviceOptions): PomodoroDe
     });
   });
 
-  device.onPowerState(async (_id, state) => {
-    if (!state) {
-      try {
-        await session.cancel();
-        return true;
-      } catch (error) {
-        console.error(`${TAG} fallo al cancelar la sesión:`, error);
-        return false;
-      }
-    }
+  device.onPowerState((_id, on) =>
+    on
+      ? confirmed(TAG, `inicio (${defaultMinutes} min)`, () => controller.startPomodoro(defaultMinutes))
+      : confirmed(TAG, 'cancelado', () => controller.cancelPomodoro()),
+  );
 
-    suspendLightReconcile.value = true;
-    try {
-      await session.start(defaultMinutes);
-      return true;
-    } catch (error) {
-      suspendLightReconcile.value = false;
-      console.error(`${TAG} fallo al iniciar la sesión por defecto (${defaultMinutes} min):`, error);
-      return false;
-    }
-  });
-
-  device.onRangeValue(async (_id, value, instanceId) => {
+  device.onRangeValue((_id, value, instanceId) => {
     if (instanceId !== rangeInstanceId) {
-      console.warn(`${TAG} rangeValue en instancia desconocida "${instanceId}", ignorado`);
+      console.warn(`${TAG} rangeValue en instancia desconocida "${instanceId}" (esperaba "${rangeInstanceId}"), ignorado`);
       return false;
     }
-
+    // "Pon el pomodoro en 0" = cancelar.
+    if (value <= 0) return confirmed(TAG, 'cancelado (0 min)', () => controller.cancelPomodoro());
     const minutes = Math.min(maxMinutes, Math.max(minMinutes, Math.round(value)));
-    suspendLightReconcile.value = true;
-    try {
-      await session.start(minutes);
-      return true;
-    } catch (error) {
-      suspendLightReconcile.value = false;
-      console.error(`${TAG} fallo al iniciar la sesión de ${minutes} min:`, error);
-      return false;
-    }
+    return confirmed(TAG, `inicio (${minutes} min)`, () => controller.startPomodoro(minutes));
   });
 
-  return { device, session };
+  return device;
 }

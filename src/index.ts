@@ -1,8 +1,13 @@
-import { sinricPro } from './sinric.js';
-import { loadConfig } from './config.js';
-import { WledClient } from './wled/client.js';
-import { createLightDevice } from './devices/light.js';
-import { createPomodoroDevice } from './devices/pomodoro.js';
+import { loadConfig } from './config.ts';
+import { LedController } from './control/controller.ts';
+import { IntentStore } from './control/intent-store.ts';
+import { createAmbilightDevice } from './devices/ambilight.ts';
+import { createLedsDevice } from './devices/leds.ts';
+import { createPomodoroDevice } from './devices/pomodoro.ts';
+import { SessionStore } from './pomodoro/store.ts';
+import { sinricPro } from './sinric.ts';
+import { WledCatalog } from './wled/catalog.ts';
+import { WledClient } from './wled/client.ts';
 
 const RECONCILE_INTERVAL_MS = 15_000;
 const CONNECT_MAX_BACKOFF_MS = 30_000;
@@ -39,25 +44,31 @@ async function connectWithRetry(config: { appKey: string; appSecret: string }): 
 
 async function main(): Promise<void> {
   const config = loadConfig();
-  const wled = new WledClient(config.wledIp, config.wledTimeoutMs);
-
-  const light = createLightDevice(config.sinricLightId, wled);
-  const pomodoro = createPomodoroDevice({
-    deviceId: config.sinricPomodoroId,
-    rangeInstanceId: config.pomodoroRangeInstance,
-    defaultMinutes: config.pomodoroDefaultMinutes,
-    minMinutes: config.pomodoroMinMinutes,
-    maxMinutes: config.pomodoroMaxMinutes,
+  const wled = new WledClient(config.wledHost, config.wledTimeoutMs);
+  const controller = new LedController({
     wled,
-    suspendLightReconcile: light.suspendReconcile,
+    catalog: new WledCatalog(wled),
+    topology: config.topology,
+    sessionStore: new SessionStore(),
+    intentStore: new IntentStore(),
   });
 
-  // Recuperación de crash: si quedó una sesión de Pomodoro a medias de una
-  // corrida anterior, restaurar el Segment 0 antes de aceptar comandos nuevos.
-  await pomodoro.session.recoverFromDisk();
+  // Recupera un Pomodoro interrumpido e impone segmentos/ambilight antes de aceptar comandos.
+  await controller.init();
 
-  sinricPro.add(light.device);
-  sinricPro.add(pomodoro.device);
+  const leds = createLedsDevice(config.sinricLedsId, controller);
+  sinricPro.add(leds.device);
+  sinricPro.add(
+    createPomodoroDevice({
+      deviceId: config.sinricPomodoroId,
+      rangeInstanceId: config.pomodoroRangeInstance,
+      defaultMinutes: config.pomodoroDefaultMinutes,
+      minMinutes: config.pomodoroMinMinutes,
+      maxMinutes: config.pomodoroMaxMinutes,
+      controller,
+    }),
+  );
+  sinricPro.add(createAmbilightDevice(config.sinricAmbilightId, controller));
 
   sinricPro.onConnected(() => console.log('[bootstrap] conectado a SinricPro'));
   sinricPro.onDisconnected(() => console.warn('[bootstrap] desconectado de SinricPro (el SDK reintentará solo)'));
@@ -65,7 +76,10 @@ async function main(): Promise<void> {
   await connectWithRetry({ appKey: config.sinricAppKey, appSecret: config.sinricAppSecret });
 
   const reconcileInterval = setInterval(() => {
-    light.reconcile().catch((error) => console.error('[bootstrap] fallo en reconciliación de luces:', error));
+    controller
+      .reconcile()
+      .then((state) => (state ? leds.report(state) : undefined))
+      .catch((error) => console.error('[bootstrap] fallo en reconciliación:', error));
   }, RECONCILE_INTERVAL_MS);
 
   let shuttingDown = false;
@@ -75,7 +89,7 @@ async function main(): Promise<void> {
     console.log(`[bootstrap] recibido ${signal}, cerrando...`);
     clearInterval(reconcileInterval);
     try {
-      await pomodoro.session.cancel(); // restaura las luces si había una sesión activa
+      await controller.cancelPomodoro(); // restaura las luces si había una sesión activa
     } catch (error) {
       console.error('[bootstrap] fallo al cancelar el Pomodoro durante el shutdown:', error);
     }

@@ -1,4 +1,4 @@
-import type { WledSegment, WledState } from './state.js';
+import type { WledSegment, WledState } from './state.ts';
 
 /** Red caída, timeout, o el ESP32 no responde. Es transitorio por naturaleza. */
 export class WledUnreachableError extends Error {
@@ -10,12 +10,12 @@ export class WledUnreachableError extends Error {
 
 /** WLED respondió, pero con un error HTTP (payload inválido, etc.). No es transitorio. */
 export class WledHttpError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
     super(message);
     this.name = 'WledHttpError';
+    this.status = status;
   }
 }
 
@@ -38,12 +38,12 @@ function sleep(ms: number): Promise<void> {
  */
 export class WledClient {
   private readonly baseUrl: string;
+  private readonly timeoutMs: number;
 
-  constructor(
-    ip: string,
-    private readonly timeoutMs: number,
-  ) {
-    this.baseUrl = `http://${ip}/json`;
+  /** `host` puede ser una IP o un nombre (p. ej. `wled.local`, que sí resuelve desde Windows). */
+  constructor(host: string, timeoutMs: number) {
+    this.baseUrl = `http://${host}/json`;
+    this.timeoutMs = timeoutMs;
   }
 
   async getState(): Promise<WledState> {
@@ -57,6 +57,12 @@ export class WledClient {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(partial),
     });
+  }
+
+  /** Lista de nombres de efectos (`/json/eff`) o paletas (`/json/pal`); el índice es el id. */
+  async getNames(kind: 'eff' | 'pal'): Promise<string[]> {
+    const res = await this.request(`/${kind}`, { method: 'GET' });
+    return (await res.json()) as string[];
   }
 
   async getSegment(id: number): Promise<WledSegment | undefined> {

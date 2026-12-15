@@ -46,6 +46,21 @@ declare module 'sinricpro' {
     sendColorEvent(r: number, g: number, b: number, cause?: InteractionCause): Promise<boolean>;
   }
 
+  export interface ColorTemperatureCapable extends SinricProDeviceLike {
+    /** `colorTemperature` en Kelvin (Alexa usa 2200, 2700, 4000, 5500, 7000). */
+    onColorTemperature(
+      callback: (deviceId: string, colorTemperature: number) => Promise<CallbackResult> | CallbackResult,
+    ): void;
+    sendColorTemperatureEvent(colorTemperature: number, cause?: InteractionCause): Promise<boolean>;
+  }
+
+  export interface ModeCapable extends SinricProDeviceLike {
+    onSetMode(
+      callback: (deviceId: string, mode: string, instanceId: string) => Promise<CallbackResult> | CallbackResult,
+    ): void;
+    sendModeEvent(mode: string, instanceId?: string, cause?: InteractionCause): Promise<boolean>;
+  }
+
   export interface RangeCapable extends SinricProDeviceLike {
     onRangeValue(
       callback: (
@@ -91,7 +106,14 @@ declare module 'sinricpro' {
 }
 
 declare module 'sinricpro/devices' {
-  import type { BrightnessCapable, ColorCapable, PowerStateCapable, RangeCapable } from 'sinricpro';
+  import type {
+    BrightnessCapable,
+    ColorCapable,
+    ColorTemperatureCapable,
+    ModeCapable,
+    PowerStateCapable,
+    RangeCapable,
+  } from 'sinricpro';
 
   export type SinricProLightDevice = PowerStateCapable & BrightnessCapable & ColorCapable;
   export function SinricProLight(deviceId: string): SinricProLightDevice;
@@ -99,6 +121,11 @@ declare module 'sinricpro/devices' {
   export type SinricProSwitchDevice = PowerStateCapable;
   export function SinricProSwitch(deviceId: string): SinricProSwitchDevice;
 
-  export type SinricProCustomDeviceType = PowerStateCapable & BrightnessCapable & ColorCapable & RangeCapable;
+  export type SinricProCustomDeviceType = PowerStateCapable &
+    BrightnessCapable &
+    ColorCapable &
+    ColorTemperatureCapable &
+    RangeCapable &
+    ModeCapable;
   export function SinricProCustomDevice(deviceId: string, productType?: string): SinricProCustomDeviceType;
 }

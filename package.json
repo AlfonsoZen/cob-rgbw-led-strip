@@ -5,13 +5,14 @@
   "type": "module",
   "private": true,
   "engines": {
-    "node": ">=22.6.0"
+    "node": ">=23.6.0"
   },
   "scripts": {
-    "dev": "node --env-file=.env --experimental-strip-types --watch src/index.ts",
+    "dev": "node --env-file=.env --watch src/index.ts",
+    "start": "node --env-file=.env src/index.ts",
     "build": "tsc",
-    "start": "node --env-file=.env dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "install:windows": "powershell.exe -ExecutionPolicy Bypass -File \"$(wslpath -w scripts/install-bridge-windows.ps1)\""
   },
   "dependencies": {
     "sinricpro": "^5.1.0"
