@@ -82,37 +82,56 @@ diagnóstico — bitácora completa de sospechosos y pruebas ya descartadas en
 | 1 | 60–179 | 3 centrales | medios/altos (agudos/voces), sensibilidad normal |
 | 2 | 180–239 | lateral derecha | solo bajos (Lows/Bass), alta sensibilidad |
 
-**✅ Estado real del ESP32 hoy:** existe **un único segmento** (id 0, 0→240, fx 38, pal 4),
-y los 4 presets guardados ("Two Dots", "Breathe", "Aurora", "Colorwaves") también son de un
-solo segmento. La separación de frecuencias **no está configurada**. Ver **D3**.
+**✅ Estado real del ESP32 (2026-12-14):** existe **un único segmento** (id 0, 0→240), y los 4
+presets guardados ("Two Dots", "Breathe", "Aurora", "Colorwaves") también son de un solo
+segmento. **El puente impone los 3 segmentos** de `WLED_SEGMENTS` al arrancar y en cada
+reconciliación (`src/wled/topology.ts`); los segmentos nuevos heredan el look del segmento 0.
+La separación de frecuencias se aplica con el efecto de voz **"Música"** (`src/effects.ts`).
 
-> Nota histórica: el enunciado original de este proyecto hablaba de "Segment 0 = centrales,
-> Segment 1 = laterales" (2 segmentos). Eso quedó obsoleto al descubrir la topología zig-zag
-> real. El código ya usa la numeración de 3 segmentos de la tabla de arriba
-> (`src/wled/state.ts`), pero varios comentarios todavía dicen "Segment 0" para referirse al
-> central. Ver **D3**.
+> Nota histórica: el enunciado original hablaba de "Segment 0 = centrales, Segment 1 =
+> laterales" (2 segmentos). Quedó obsoleto con la topología zig-zag real: el central es el **1**.
 
 ---
 
 ## 3. Puente Node.js (TypeScript) + SinricPro
 
-Aplicación de fondo que corre en mi PC. Usa el SDK de SinricPro para exponer dispositivos a
-Alexa y manda comandos a la API JSON de WLED (`http://[WLED_IP]/json/state`).
+**Decisión 2026-12-14: el puente corre en un ESP32 siempre encendido** (el que antes era de
+`../wake-up-system`, proyecto pospuesto a 2027), en `firmware/alexa-bridge/` (C++/PlatformIO).
+Motivo: la PC suele estar apagada (el usuario trabaja desde una laptop) y el truco de emular
+Hue/Wemo ya no funciona con los Echo modernos; SinricPro en el propio ESP32 sí. El código Node
+de `src/` (salvo `src/ambilight/`) fue el prototipo de esa lógica, validado contra un WLED
+simulado; **borrarlo cuando el firmware funcione en el hardware real**.
 
-### Dispositivo A: Control de Iluminación (Smart Light)
-- Encender/apagar todas las luces (los 3 segmentos).
-- Cambiar el color base.
-- Actúa como "passthrough": traduce el comando de Alexa a un POST hacia la API JSON de WLED.
+Expone 3 dispositivos virtuales a Alexa vía SinricPro (caben en el plan gratuito de 3 si se
+borra el dispositivo "Computadora" de wake-up-system, que comparte cuenta) y le manda comandos
+a la API JSON de WLED. Detalle completo, frases y alta en el
+portal: **README** ("Comandos de voz", "Dispositivos en SinricPro").
 
-### Dispositivo B: Controlador del Pomodoro (Custom Device: Power State + Range Controller)
-- Al encenderse (o al recibir un valor de tiempo), inicia una sesión de Pomodoro (ej. 25 min).
-- **Lógica:**
-  - Al iniciar, guarda el estado actual del segmento central (para restaurarlo al terminar).
-  - Toma control **únicamente del segmento central** — los laterales siguen reactivos al audio.
-  - Aplica un efecto visual de "Progreso" (efecto *Percent*) llenando la tira de un color que
-    va de Verde → Ámbar → Rojo conforme se acaba el tiempo.
-  - Al finalizar, el central respira suavemente en un color de "Descanso" y luego restaura el
-    efecto de Audio Reactivo que tenía originalmente.
+| Dispositivo | Tipo en SinricPro | Qué hace |
+|---|---|---|
+| **Leds** | Custom: Power, Brightness, Color, Color Temperature, Mode "Efecto" | Todo/nada, color sólido, blancos (RGB, sin canal blanco), brillo, efectos del catálogo (incl. "Música" = micrófono) |
+| **Pomodoro** | Custom: Power + Range "Minutos" | Sesión de N min solo en el central; laterales intactos |
+| **Ambilight** | Switch | `lor` de WLED: 0 = muestra el USB de HyperHDR, 2 = lo ignora |
+
+**El controlador (`firmware/alexa-bridge/src/controller.cpp`; prototipo en
+`src/control/controller.ts`) es el único que le habla a WLED**. Reglas decididas por el usuario (2026-12-14):
+- Pedir color o efecto **apaga el ambilight** (si no, no se vería) y se le reporta a Alexa.
+- "Apaga las leds" apaga todo (ambilight y Pomodoro incluidos).
+- El Pomodoro pausa el ambilight y lo reanuda al terminar. **Pedir un color o efecto cancela
+  el Pomodoro** (cambio del usuario, 2026-12-15) y se aplica a las 3 zonas.
+- La barra del Pomodoro **no usa el efecto Percent** (recorría las centrales en serpiente y
+  empezaba lleno): se pinta LED por LED (`"i"` de la API, segmento congelado) como **3 columnas
+  paralelas que suben** de abajo a arriba, en **azul**; descanso = verde respirando. Columnas y
+  colores en `POMODORO_COLUMNS` de `firmware/alexa-bridge/src/config.h`: arrancan en la primera
+  fila **visible** (fila 33; el escritorio tapa desde la 34 y el sobrante), recalcular al cortar.
+- La intención del ambilight y el snapshot del Pomodoro se guardan en NVS porque `lor` vuelve
+  a 0 al reiniciar el ESP32 de WLED; la reconciliación (15 s) lo re-impone.
+- Efectos y paletas se resuelven **por nombre** contra `/json/eff` y `/json/pal`, nunca por índice.
+
+**Firmware**: primera carga por USB (usbipd → WSL); después por Wi-Fi con
+`firmware/alexa-bridge/ota.sh <ip>`. Estado y log sin cable en `http://<ip>/` y `/log`.
+Credenciales en `firmware/alexa-bridge/src/secrets.h` (gitignored). Detalle en su README.
+⚠️ Ambos ESP32 son CP210x: el de WLED es COM7 (ambilight), no flashear ese.
 
 ---
 
@@ -146,22 +165,25 @@ DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermedi
   desactivada (el DRM entrega negro a la captura). Las apps de la Store nunca funcionan.
 - ⚠️ En la API de HyperHDR, `setconfig` **reemplaza la configuración completa** de la instancia:
   siempre getconfig → modificar → setconfig del objeto entero → verificar.
-- Pendiente: encendido por voz (dispositivo SinricPro) y pausa durante el Pomodoro, vía
-  `lor` de WLED (`lor: 2` ignora el USB; verificado que funciona con Adalight).
+- Encendido por voz y pausa durante el Pomodoro: implementados en el puente vía `lor` de WLED
+  (`lor: 2` ignora el USB; verificado que funciona con Adalight). Ver sección 3.
 
 ---
 
 ## 4. Estado actual del código
 
-- ✅ Compila limpio (`npm run typecheck` → 0 errores). Node 24, ESM nativo, `--experimental-strip-types`.
-- ✅ Módulos completos: `wled/client.ts` (timeout + retries con backoff), `wled/state.ts`
-  (tipos + topología), `devices/light.ts` (passthrough + reconciliación), `devices/pomodoro.ts`,
-  `pomodoro/session.ts` (máquina de estados), `pomodoro/store.ts` (snapshot persistido en disco),
-  `config.ts` (validación fail-fast), `index.ts` (bootstrap + shutdown ordenado).
-- ❌ **Nunca se ha ejecutado contra el ESP32 real ni contra SinricPro real.** Toda la validación
-  fue con mocks y fallas de red simuladas. No existe `.env`.
-- ❌ Sin tests automatizados.
-- `src/` todavía no está committeado al momento de escribir esto.
+- ✅ Compila limpio (`npm run typecheck`). Node ≥ 23.6 corre los `.ts` directo (imports con
+  extensión `.ts`, `erasableSyntaxOnly`: **nada de enums ni parameter properties**).
+- ✅ Probado contra un **WLED simulado** con la lista real de efectos/paletas (2026-12-14):
+  topología, color, efectos, ambilight, Pomodoro completo (progreso → descanso → restaurar),
+  crash recovery, reinicio del ESP32 y WLED caído.
+- ✅ Firmware `firmware/alexa-bridge/` flasheado (2026-12-14) en el ESP32 ex-wake-up-system:
+  MAC `1c:c3:ab:b5:0c:94`, IP **192.168.0.133** (DHCP sin reserva, igual que WLED: reservar
+  ambas). Verificado: Wi-Fi, impone los 3 segmentos en WLED, adopta el `lor` existente, web y
+  **OTA por Wi-Fi** (`./ota.sh 192.168.0.133`). PlatformIO en WSL: `~/.local/bin/pio` (vía uv).
+- ❌ SinricPro **desactivado** hasta poner los 3 device IDs reales en `secrets.h` (con IDs
+  inválidos o repetidos el firmware no arranca SinricPro, a propósito). Nada probado con Alexa.
+- ❌ Sin tests automatizados en el repo.
 
 ### Lecciones heredadas de `../wake-up-system` (no re-cometerlas)
 - **B1 — estado mentiroso hacia Alexa:** ningún callback de SinricPro devuelve `true` sin haber
@@ -193,35 +215,25 @@ features que se implementen a continuación, así que no corregirlos a ciegas �
 si el feature nuevo los vuelve irrelevantes.
 
 ### D1 — La IP de WLED está en otra subred y es dinámica
-- [ ] `.env.example` dice `WLED_IP=192.168.1.50`; la LAN real es `192.168.0.x`
+- [x] `.env.example` decía `WLED_IP=192.168.1.50`; ya dice `192.168.0.248`. La LAN real es `192.168.0.x`
       (gateway `192.168.0.1`, host Windows `192.168.0.59`, ESP32 **`192.168.0.248`**).
 - [ ] El ESP32 toma IP por DHCP sin reserva → el bridge se rompe solo cuando cambie.
       Opciones: reserva DHCP en el router, IP estática en WLED, o descubrimiento por mDNS
-      (`wled.local`) en el cliente. **Nota:** mDNS **no** resuelve desde WSL2 (probado), así
-      que si el bridge corre en WSL, mDNS no sirve como única estrategia.
+      (`wled.local`) en el cliente. **Nota:** mDNS **no** resuelve desde WSL2 (probado), pero
+      el puente ahora corre en Windows, así que `WLED_IP=wled.local` es una opción (sin probar).
 
-### D2 — `FX_PERCENT = 74` apunta al efecto equivocado
-- [ ] En WLED 16.0.1 el fx **74 es "Colortwinkles"**; el efecto *Percent* es el **98**
-      (verificado en `/json/eff`, 220 efectos). Tal como está, el Pomodoro renderizaría
-      destellos aleatorios en vez de una barra de progreso.
-- [ ] `FX_BREATHE = 2` sí es correcto ("Breathe").
-- [ ] Considerar resolver los índices por **nombre** contra `/json/eff` al arrancar, en vez de
-      hardcodearlos: los índices de efectos cambian entre versiones de WLED.
+### D2 — ✅ Resuelto (2026-12-14)
+- Efectos y paletas se resuelven por nombre (`src/wled/catalog.ts`). De paso: *Percent* usa
+  `ix` 0–100 (no 0–255) como porcentaje lleno; corregido en `session.ts`.
 
-### D3 — La topología de 3 segmentos no existe en el dispositivo
-- [ ] El código asume `0: 0-59 / 1: 60-179 / 2: 180-239`, pero WLED tiene **un solo segmento**
-      (0→240). Consecuencias concretas:
-      - El Pomodoro escribe a `seg id 1`, que no existe → **no se vería nada**.
-      - El passthrough de color de `light.ts` postea ids 0/1/2.
-- [ ] Decidir dónde vive la topología: configurarla a mano en WLED y guardarla en un preset, o
-      que el bridge la **imponga** al arrancar (postear los 3 segmentos si no existen).
-- [ ] La separación de frecuencias de la sección 2 (centrales = agudos, laterales = bajos) no
-      está configurada en el ESP32 en absoluto.
-- [ ] Los 4 presets existentes son de un solo segmento → habrá que regrabarlos si se adopta la
-      topología de 3.
-- [ ] Limpiar los comentarios del código que dicen "Segment 0" refiriéndose al central
-      (`session.ts`, `store.ts`, `index.ts`, README): con la numeración actual el central es
-      el **1**.
+### D3 — Topología de 3 segmentos: impuesta por el puente (decidido 2026-12-14)
+- [x] El puente crea los 3 segmentos de `WLED_SEGMENTS` si no existen (`src/wled/topology.ts`).
+- [x] Separación de frecuencias: efecto de voz "Música" (laterales Gravcenter, central Freqwave).
+      Valores iniciales, falta afinar a ojo.
+- [x] Comentarios "Segment 0" para el central: limpiados.
+- [ ] Los 4 presets de WLED siguen siendo de un solo segmento: si se cargan desde la app de
+      WLED, la reconciliación vuelve a partir en 3 (heredando el look). Regrabarlos es opcional.
+- [ ] Al cortar las tiras: `WLED_SEGMENTS=0-48,48-156,156-204` en `.env` y reinstalar.
 
 ### D4 — El hardware es RGB, no RGBW
 - [ ] El repo se llama `cob-rgbw-led-strip` pero el dispositivo reporta `rgbw: false`, `lc: 1`,

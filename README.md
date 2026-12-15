@@ -1,321 +1,291 @@
-# Workspace WLED "Stealth" — Audio Reactive + SinricPro
+# Workspace WLED "Stealth" — Audio Reactive + Alexa (SinricPro)
 
-Sistema de iluminación inteligente montado sobre paneles acústicos de MDF en el escritorio.
-Cinco tiras FCOB WS2811 a 24V controladas por un ESP32 con firmware **WLED Sound Reactive**,
-más un puente en **Node.js / TypeScript** que expone el sistema a **Alexa vía SinricPro** y
-ejecuta un **temporizador Pomodoro** visualizado en las tiras centrales.
+Sistema de iluminación montado sobre paneles acústicos de MDF en el escritorio: cinco tiras
+FCOB WS2811 a 24V controladas por un ESP32 con **WLED** (audio reactivo con micrófono I2S),
+un **ambilight** con HyperHDR, y un puente en **Node.js / TypeScript** que expone todo a
+**Alexa vía SinricPro**: encendido, color, brillo, blancos, efectos, modo música, ambilight y
+un **Pomodoro** que se pinta en las tiras centrales.
 
-> **Estado:** primer scaffold funcional del puente Node.js en `src/` (compila, arranca,
-> valida config, y se probó manualmente contra fallas de red simuladas). Falta probarlo
-> contra el ESP32 y la cuenta de SinricPro reales — ver [Roadmap](#roadmap).
+> **Estado:** el puente vive en un **ESP32 siempre encendido** (`firmware/alexa-bridge/`), así
+> Alexa funciona con la PC apagada. La lógica se validó primero como prototipo en Node (`src/`)
+> contra un WLED simulado; el firmware todavía no se ha compilado ni flasheado. Ver [Roadmap](#roadmap).
 
 ---
 
 ## Índice
 
+- [Comandos de voz](#comandos-de-voz)
 - [Arquitectura](#arquitectura)
-- [Hardware](#hardware)
-- [Configuración de WLED](#configuración-de-wled)
-- [El puente Node.js](#el-puente-nodejs)
 - [Dispositivos en SinricPro](#dispositivos-en-sinricpro)
+- [Cómo interactúan los comandos](#cómo-interactúan-los-comandos)
+- [Efectos](#efectos)
 - [Lógica del Pomodoro](#lógica-del-pomodoro)
 - [Payloads JSON hacia WLED](#payloads-json-hacia-wled)
 - [Instalación y ejecución](#instalación-y-ejecución)
+- [Lecciones aplicadas de wake-up-system](#lecciones-aplicadas-de-wake-up-system)
 - [Roadmap](#roadmap)
+
+---
+
+## Comandos de voz
+
+Las frases exactas las decide Alexa a partir del nombre del dispositivo y de los nombres del
+modo/rango que pongas en el portal; estas son las esperadas con los nombres de abajo.
+
+| Quiero… | Frase | Dispositivo |
+|---|---|---|
+| Encender / apagar todo | "Alexa, enciende / apaga las leds" | Leds |
+| Color | "Alexa, pon las leds en rojo" | Leds |
+| Blancos | "Alexa, pon las leds en blanco cálido / frío" | Leds |
+| Brillo | "Alexa, pon las leds al 40 %" | Leds |
+| Efecto | "Alexa, pon el efecto de las leds en aurora" | Leds |
+| Luces que escuchan | "Alexa, pon el efecto de las leds en música" | Leds |
+| Ambilight | "Alexa, enciende / apaga el ambilight" | Ambilight |
+| Pomodoro de N min | "Alexa, pon el pomodoro en 45" | Pomodoro |
+| Pomodoro por defecto | "Alexa, enciende el pomodoro" (25 min) | Pomodoro |
+| Cancelar Pomodoro | "Alexa, apaga el pomodoro" | Pomodoro |
+
+**Frases totalmente libres** ("Alexa, pon un pomodoro de 25 minutos", "Alexa, que las luces
+escuchen"): crea una **Rutina** en la app de Alexa con disparador *"Cuando digas…"* y como
+acción el dispositivo correspondiente (p. ej. Pomodoro → 25, o Leds → Efecto → Música). Una
+rutina por frase.
 
 ---
 
 ## Arquitectura
 
 ```
-   Voz                Cloud                    LAN
- ┌───────┐   ┌────────────────────┐   ┌────────────────────┐   ┌──────────────┐
- │ Alexa │──▶│ SinricPro (MQTT/WS)│──▶│  Puente Node.js    │──▶│ ESP32 + WLED │
- └───────┘   └────────────────────┘   │  (corre en la PC)  │   │  GPIO 16     │
-                                      │  - Smart Light     │   └──────┬───────┘
-                                      │  - Pomodoro switch │          │
-                                      └────────────────────┘          ▼
-                                          HTTP POST              5 tiras FCOB
-                                     /json/state (WLED API)      (Seg. 0 y 1)
-
-                        INMP441 (I2S) ──▶ ESP32: efectos reactivos autónomos
+ Voz        Cloud                         PC Windows (tareas al iniciar sesión)            ESP32 + WLED
+┌─────┐  ┌───────────┐  WebSocket  ┌──────────────────────────────────┐  HTTP /json/state ┌────────────┐
+│Alexa│─▶│ SinricPro │────────────▶│ Puente Node.js (src/)            │──────────────────▶│ 3 segmentos│
+└─────┘  └───────────┘             │  Leds · Ambilight · Pomodoro     │                   │ lor = on/off│
+                                   │  └─ LedController (dueño único)  │                   │ ambilight  │
+                                   └──────────────────────────────────┘                   └─────▲──────┘
+                                   HyperHDR ─udp─▶ intermediario (src/ambilight) ─USB Adalight──┘
+                                                       INMP441 (I2S) ─▶ efectos de audio en el ESP32
 ```
 
-El ESP32 es **autónomo** para todo lo reactivo al audio: el micrófono I2S se procesa en el
-firmware y no pasa por la PC. El puente Node.js solo actúa como traductor de intents de Alexa
-hacia la API JSON de WLED, y como orquestador del Pomodoro.
-
----
-
-## Hardware
-
-| Componente | Detalle |
-|---|---|
-| Controlador | ESP32 con WLED SR (Sound Reactive) |
-| Tiras | FCOB WS2811 24V, 720 LEDs/m |
-| Tiras 1 y 5 (laterales) | 2.4 m c/u, orientación vertical piso→techo |
-| Tiras 2, 3 y 4 (centrales) | 1.7 m c/u, orientación vertical sobre el escritorio |
-| Cableado de datos | En serie (zig-zag), un único pin: **GPIO 16** |
-| Micrófono | INMP441 (I2S) en pines **14, 15 y 32** |
-
----
-
-## Configuración de WLED
-
-Las tiras se dividen en **dos segmentos**, con separación de frecuencias para el audio:
-
-| Segmento | Tiras | Banda de audio | Sensibilidad |
-|---|---|---|---|
-| **Segment 0** | Centrales (2, 3, 4) | Altas / medias (agudos, voces) | Normal |
-| **Segment 1** | Laterales (1, 5) | Solo bajas (lows / bass) | Alta |
-
-El Pomodoro toma control **únicamente del Segment 0**; el Segment 1 sigue reaccionando al
-audio sin interrupción.
-
-### Variables de entorno
-
-```env
-WLED_IP=192.168.1.50
-SINRICPRO_APP_KEY=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-SINRICPRO_APP_SECRET=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
-SINRICPRO_LIGHT_ID=xxxxxxxxxxxxxxxxxxxxxxxx
-SINRICPRO_POMODORO_ID=xxxxxxxxxxxxxxxxxxxxxxxx
-POMODORO_MINUTES=25
-```
-
----
-
-## El puente Node.js
-
-Aplicación de fondo en TypeScript que corre en la PC. Responsabilidades:
-
-1. Conectarse a SinricPro con el SDK oficial y registrar los callbacks de los dispositivos.
-2. Traducir cada comando de Alexa a un `POST http://[WLED_IP]/json/state`.
-3. Gestionar el ciclo de vida del Pomodoro (guardar estado → animar progreso → restaurar).
-
-Módulos previstos:
+- El ESP32 es autónomo para todo lo reactivo al audio; el puente solo traduce comandos.
+- El **ambilight nunca se apaga en la PC**: HyperHDR y el intermediario siguen mandando por USB
+  y WLED decide si los muestra (`lor: 0`) o los ignora (`lor: 2`). Encenderlo es instantáneo.
+- **Producción**: el puente es el firmware `firmware/alexa-bridge/` en un ESP32 aparte, siempre
+  encendido; la PC solo hace falta para el ambilight. El diagrama de arriba muestra el
+  prototipo en Node, que hace lo mismo desde la PC.
 
 ```
 src/
-├── index.ts             # Bootstrap: carga config, conecta SinricPro
-├── config.ts            # Lectura y validación de variables de entorno
+├── index.ts               # Bootstrap: config, controlador, dispositivos, reconciliación cada 15 s
+├── config.ts              # Variables de entorno validadas (fail-fast)
+├── sinric.ts              # Singleton del SDK (ver interop CJS/ESM en las lecciones)
+├── effects.ts             # Catálogo de efectos por voz (nombres → efectos de WLED)
+├── color.ts               # Kelvin → RGB (las tiras no tienen canal blanco)
+├── control/
+│   ├── controller.ts      # LedController: ambilight, Pomodoro, topología, cola de comandos
+│   └── intent-store.ts    # Lo que pediste para el ambilight (WLED lo olvida al reiniciar)
+├── devices/               # Un archivo por dispositivo de SinricPro
+│   ├── leds.ts  ambilight.ts  pomodoro.ts  result.ts
+├── pomodoro/
+│   ├── session.ts         # Máquina de estados: progreso → descanso → restaurar
+│   └── store.ts           # Snapshot en disco para sobrevivir a un crash
 ├── wled/
-│   ├── client.ts        # Cliente HTTP de la API JSON de WLED
-│   └── state.ts         # Tipos del estado de WLED (segmentos, efectos, colores)
-├── devices/
-│   ├── light.ts         # Dispositivo A: Smart Light (passthrough)
-│   └── pomodoro.ts      # Dispositivo B: Switch / Range Controller
-└── pomodoro/
-    └── session.ts       # Máquina de estados del temporizador y render de progreso
+│   ├── client.ts          # HTTP con timeout y reintentos
+│   ├── catalog.ts         # Índices de efectos/paletas resueltos por nombre (/json/eff, /json/pal)
+│   ├── state.ts           # Tipos y ids de segmento
+│   └── topology.ts        # Impone los 3 segmentos de WLED_SEGMENTS
+└── ambilight/             # Intermediario HyperHDR → Adalight (proceso aparte, ver CLAUDE.md)
 ```
 
 ---
 
 ## Dispositivos en SinricPro
 
-Crear en el portal <https://portal.sinric.pro> → **Devices → Add Device**:
+Son **3 dispositivos virtuales** (caben en el plan gratuito, que permite 3). Físicamente todo
+va al mismo ESP32; son 3 porque Alexa necesita un dispositivo con nombre propio para entender
+"apaga **el ambilight**" o "apaga **el pomodoro**".
 
-### Dispositivo A — Control de Iluminación
+En <https://portal.sinric.pro>:
 
-- **Device Type:** `Light` (Smart Light)
-- **Capabilities:** `Power State`, `Brightness`, `Color`
-- Controla ambos segmentos (0 y 1) a la vez: encendido/apagado, brillo y color base.
-- Se comporta como *passthrough*: cada intent de Alexa se traduce directo a WLED.
+### 1. Plantillas (Device Templates → crear)
 
-### Dispositivo B — Controlador del Pomodoro
+| Plantilla | Capacidades |
+|---|---|
+| `Leds RGB` | Power State · Brightness · Color · Color Temperature · **Mode** |
+| `Pomodoro` | Power State · **Range** |
 
-- **Device Type:** `Switch` — encender inicia una sesión con la duración por defecto
-  (`POMODORO_MINUTES`), apagar la cancela y restaura el estado previo.
-- **Opcional / recomendado:** en vez de `Switch`, un **Custom Device** con las capacidades
-  `Power State` + `Range Controller` (rango `5`–`60`, unidad minutos) para poder decir
-  *"Alexa, pon el Pomodoro en 45"*.
+- **Mode** (en `Leds RGB`): nombre del modo **"Efecto"**, y un valor por cada efecto de
+  `src/effects.ts`: `Aurora`, `Colorwaves`, `Respirar`, `Dos puntos`, `Arcoiris`, `Fuego`,
+  `Oceano`, `Velas`, `Plasma`, `Musica`. El puente compara sin acentos ni mayúsculas y acepta
+  los alias del catálogo ("escuchar", "micrófono"…), así que puedes escribirlos como quieras.
+- **Range** (en `Pomodoro`): nombre **"Minutos"**, mínimo 1, máximo 120, precisión 1, unidad
+  minutos. Anota el **instance ID** que asigna el portal (p. ej. `rangeInstance1`) para
+  `SINRICPRO_POMODORO_RANGE_INSTANCE`.
+- ⚠️ Elige **Locale: Español** en Mode y Range si el portal lo ofrece. Si solo deja inglés,
+  Alexa en español no entenderá "efecto" ni "minutos": entonces usa las **Rutinas** de la
+  sección de comandos, que funcionan igual.
 
-> Si eliges el Custom Device, el `Range Controller` necesita un **instance ID** (p. ej.
-> `rangeInstance1`); ese identificador debe coincidir con el registrado en el código.
+### 2. Dispositivos (Devices → Add Device)
+
+| Nombre (lo que dices) | Tipo | Variable en `.env` |
+|---|---|---|
+| **Leds** | plantilla `Leds RGB` | `SINRICPRO_LEDS_ID` |
+| **Pomodoro** | plantilla `Pomodoro` | `SINRICPRO_POMODORO_ID` |
+| **Ambilight** | Switch | `SINRICPRO_AMBILIGHT_ID` |
+
+Luego, en la app de Alexa, enlaza la skill **Sinric Pro** y haz "Descubrir dispositivos".
+
+---
+
+## Cómo interactúan los comandos
+
+`LedController` es el único que le habla a WLED, para que los comandos no se pisen:
+
+| Situación | Resultado |
+|---|---|
+| Color o efecto con el ambilight encendido | El ambilight se apaga (Alexa lo ve apagado) y se ve lo que pediste |
+| "Apaga las leds" | Apaga todo: luces, ambilight y Pomodoro en curso |
+| "Enciende las leds" | Vuelve el último color/efecto (el ambilight queda apagado) |
+| Pomodoro con el ambilight encendido | El ambilight se pausa y vuelve solo al terminar |
+| Color o efecto a media sesión de Pomodoro | Cancela el Pomodoro y se aplica a las 3 zonas |
+| Pomodoro con las leds apagadas | Las enciende para la sesión y las vuelve a apagar al terminar |
+| El ESP32 se reinicia | En ≤15 s el puente vuelve a crear los 3 segmentos y a imponer el ambilight pedido |
+
+---
+
+## Efectos
+
+`src/effects.ts` define cada efecto con nombres de efecto y paleta de WLED (no índices: se
+resuelven contra `/json/eff` y `/json/pal`, así que una actualización de WLED no los rompe).
+Los cuatro primeros copian los ajustes de los presets que ya estaban guardados.
+
+**Música** enciende el micrófono (`AudioReactive.on`) y aplica el diseño de frecuencias:
+laterales con *Gravcenter* (bajos, sensibilidad alta) y centrales con *Freqwave* (espectro).
+Son valores iniciales: hay que afinarlos a ojo.
+
+Para agregar un efecto: añadirlo al catálogo **y** como valor del modo "Efecto" en el portal.
 
 ---
 
 ## Lógica del Pomodoro
 
-1. **Inicio** — se lee el estado actual con `GET /json/state` y se guarda en memoria
-   (efecto, paleta, colores y ajustes de audio del Segment 0).
-2. **Toma de control** — solo el Segment 0 pasa a un efecto de progreso; el Segment 1 queda
-   intacto reaccionando a los bajos.
-3. **Progreso** — el porcentaje restante se pinta con el efecto *Percent* (`fx: 74`), y el
-   color base interpola **Verde → Amarillo → Rojo** conforme se agota el tiempo. Se refresca
-   cada pocos segundos.
-4. **Fin** — el Segment 0 hace un parpadeo suave / cambia a un color de "Descanso" (azul),
-   y después restaura el efecto de audio reactivo original.
-5. **Cancelación** — apagar el switch desde Alexa restaura el estado guardado de inmediato.
-
-Interpolación de color sugerida:
-
-| Tiempo restante | Color (RGB) |
-|---|---|
-| 100 % – 60 % | `[0, 255, 0]` verde |
-| 60 % – 25 % | `[255, 200, 0]` ámbar |
-| 25 % – 0 % | `[255, 0, 0]` rojo |
-| Descanso | `[0, 120, 255]` azul |
+1. **Inicio**: guarda el look del segmento central y el encendido global (en memoria y en
+   `.pomodoro-session.json`), pausa el ambilight y enciende las leds.
+2. **Progreso**: cada 3 s pinta las 3 centrales como **columnas paralelas azules que suben**
+   de abajo a arriba, LED por LED (el último se enciende gradualmente). Los laterales no se tocan.
+3. **Descanso**: 8 s de *Breathe* verde.
+4. **Fin**: restaura el central y el encendido, reanuda el ambilight si estaba pedido y le
+   reporta a Alexa `power=false` y `rango=0`.
+5. **Cancelar** ("apaga el pomodoro" o "pon el pomodoro en 0") salta directo al paso 4.
+6. **Crash**: al arrancar, si existe el archivo, restaura el snapshot (no reanuda el tiempo).
 
 ---
 
 ## Payloads JSON hacia WLED
 
-Todos van por `POST http://[WLED_IP]/json/state` con `Content-Type: application/json`.
-La clave está en enviar **solo el objeto del Segment 0** dentro de `seg`, identificado por su
-`id`: WLED deja el resto de segmentos sin tocar.
+Todos van por `POST http://[WLED_IP]/json/state`. Los índices de efecto (`fx`) y paleta
+(`pal`) de abajo son los de WLED 16.0.1; el código los resuelve por nombre.
 
-### 1. Encender todo y fijar color base (Dispositivo A)
-
-```json
-{
-  "on": true,
-  "bri": 200,
-  "seg": [
-    { "id": 0, "col": [[255, 120, 30]] },
-    { "id": 1, "col": [[255, 120, 30]] }
-  ]
-}
-```
-
-### 2. Iniciar Pomodoro — Segment 0 al 100 % en verde
+**Topología** (al arrancar, si WLED no la tiene; los segmentos nuevos heredan el look actual):
 
 ```json
-{
-  "on": true,
-  "seg": [
-    {
-      "id": 0,
-      "fx": 74,
-      "sx": 255,
-      "ix": 255,
-      "pal": 0,
-      "col": [[0, 255, 0], [0, 0, 0]]
-    }
-  ]
-}
+{ "seg": [
+  { "id": 0, "start": 0,   "stop": 60,  "fx": 50, "pal": 43, "col": [[255,0,255],[0,0,255],[0,0,0]] },
+  { "id": 1, "start": 60,  "stop": 180, "fx": 50, "pal": 43, "col": [[255,0,255],[0,0,255],[0,0,0]] },
+  { "id": 2, "start": 180, "stop": 240, "fx": 50, "pal": 43, "col": [[255,0,255],[0,0,255],[0,0,0]] }
+] }
 ```
 
-`fx: 74` es el efecto *Percent*; `ix` (intensity) representa el porcentaje de la tira que se
-ilumina, así que se actualiza en cada tick.
-
-### 3. Tick de progreso — quedan ~40 % del tiempo (ámbar)
+**"Pon las leds en rojo"** (apaga el ambilight con `lor: 2`):
 
 ```json
-{
-  "seg": [
-    {
-      "id": 0,
-      "ix": 102,
-      "col": [[255, 200, 0], [0, 0, 0]]
-    }
-  ]
-}
+{ "on": true, "lor": 2, "seg": [
+  { "id": 0, "fx": 0, "col": [[255,0,0]] },
+  { "id": 1, "fx": 0, "col": [[255,0,0]] },
+  { "id": 2, "fx": 0, "col": [[255,0,0]] }
+] }
 ```
 
-> `ix = round(porcentaje_restante * 255 / 100)` → 40 % ≈ 102.
-> El Segment 1 no aparece en el payload, por lo que las tiras laterales siguen en su efecto
-> de audio reactivo.
-
-### 4. Fin de sesión — parpadeo suave / color de descanso
+**"Efecto música"**:
 
 ```json
-{
-  "seg": [
-    {
-      "id": 0,
-      "fx": 2,
-      "sx": 40,
-      "ix": 128,
-      "col": [[0, 120, 255], [0, 0, 0]]
-    }
-  ]
-}
+{ "on": true, "lor": 2, "AudioReactive": { "on": true }, "seg": [
+  { "id": 0, "fx": 156, "pal": 8, "sx": 128, "ix": 200 },
+  { "id": 1, "fx": 137, "pal": 0, "sx": 128, "ix": 128 },
+  { "id": 2, "fx": 156, "pal": 8, "sx": 128, "ix": 200 }
+] }
 ```
 
-`fx: 2` es *Breathe*, un parpadeo suave adecuado para señalizar el descanso.
+**"Enciende / apaga el ambilight"**: `{ "on": true, "lor": 0 }` / `{ "lor": 2 }`
 
-### 5. Restaurar el estado audio-reactivo original
+**Pomodoro, inicio** (solo el segmento central, id 1; los laterales no aparecen):
 
 ```json
-{
-  "seg": [
-    {
-      "id": 0,
-      "fx": 137,
-      "sx": 128,
-      "ix": 180,
-      "pal": 11,
-      "col": [[255, 120, 30], [0, 0, 0]]
-    }
-  ]
-}
+{ "on": true, "lor": 2, "seg": [ { "id": 1, "fx": 98, "pal": 0, "ix": 100, "col": [[0,255,0],[0,0,0],[0,0,0]] } ] }
 ```
 
-Los valores exactos se toman del snapshot capturado en el paso 1 del ciclo, no de constantes
-en el código.
+**Pomodoro, tick con 40 % restante**: `{ "seg": [ { "id": 1, "fx": 98, "pal": 0, "ix": 40, "col": [[255,133,0],[0,0,0],[0,0,0]] } ] }`
+
+**Pomodoro, descanso**: `{ "seg": [ { "id": 1, "fx": 2, "pal": 0, "sx": 40, "ix": 128, "col": [[0,120,255],[0,0,0],[0,0,0]] } ] }`
+
+**Pomodoro, fin**: el snapshot guardado, más el encendido y el `lor` que correspondan:
+`{ "on": false, "lor": 0, "seg": [ { "id": 1, "fx": 38, "pal": 4, "sx": 63, "ix": 126, "col": [...] } ] }`
 
 ---
 
 ## Instalación y ejecución
 
+**Producción: firmware del ESP32 puente** → ver `firmware/alexa-bridge/README.md`.
+
+El resto de esta sección es el **prototipo en Node** (útil para probar lógica rápido; se
+retirará cuando el firmware funcione en el hardware real).
+
+Requisitos: Node ≥ 23.6 (corre los `.ts` directo, sin compilar).
+
 ```bash
 npm install
-cp .env.example .env    # rellenar WLED_IP y credenciales de SinricPro
-npm run dev             # modo desarrollo (tsx / ts-node-dev)
-npm run build && npm start
+cp .env.example .env    # credenciales e IDs de SinricPro
+npm run dev             # desarrollo desde WSL (recarga al guardar)
 ```
 
-Comprobación rápida de conectividad con WLED:
+**Para el día a día** (sin WSL, sin Claude Code, sin celular), instálalo como tarea de Windows
+que arranca al iniciar sesión y se reinicia sola si se cae:
 
 ```bash
-curl -s http://$WLED_IP/json/state | jq '.seg[] | {id, fx, on}'
+npm run install:windows
+# o: powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w scripts/install-bridge-windows.ps1)"
 ```
+
+Copia el código y el `.env` a `%LOCALAPPDATA%\led-bridge` (log en `bridge.log`).
+**Tras cambiar `src/` o `.env`, vuelve a correrlo.** Desinstalar: agrega `-Uninstall`.
+⚠️ No corras `npm run dev` y la tarea de Windows a la vez: los dos atenderían a Alexa.
 
 ---
 
 ## Lecciones aplicadas de wake-up-system
 
-El proyecto hermano (`../wake-up-system`, firmware ESP32) documentó bugs conocidos en su
-`CLAUDE.md` que son la misma clase de problema aquí, aunque el runtime sea distinto. Este
-puente se escribió para no repetirlos:
-
-- **B1 — el switch de Alexa nunca reportaba "apagado"**: acá ningún callback de SinricPro
-  devuelve `true` sin haber confirmado el cambio real en WLED (`devices/light.ts`,
-  `devices/pomodoro.ts`). Cuando el Pomodoro termina solo o se cancela, se emite
-  `sendPowerStateEvent(false)` y `sendRangeValueEvent(0)` de vuelta — si no, quedaría
-  marcado como "activo" para siempre igual que el switch del relevador.
-- **B2 — sin reconexión de red**: `wled/client.ts` reintenta con backoff acotado y
-  timeout explícito por request; `index.ts` reintenta `SinricPro.begin()` con backoff
-  exponencial en vez de crashear si la primera conexión falla (verificado manualmente:
-  ver historial de este chat, 3 intentos con 2s/4s/8s de espera sin morir el proceso).
-- **B3 — credenciales commiteadas en claro**: `.env` está en `.gitignore` desde el primer
-  commit; solo `.env.example` (con placeholders) se versiona.
-- **Adicional, no documentado en wake-up-system pero de la misma familia**: si el proceso
-  se cae a mitad de una sesión de Pomodoro, el Segment 0 quedaría atascado en el efecto de
-  progreso para siempre (nadie recordaría el snapshot original en memoria). El snapshot se
-  persiste en disco (`pomodoro/store.ts`) y se restaura al arrancar (`recoverFromDisk`,
-  verificado manualmente).
-- **Bug de interop descubierto al correr el bootstrap real** (no venía de wake-up-system,
-  pero es la misma categoría — una asunción de integración que compila pero rompe en el
-  límite real del sistema): el propio README del SDK `sinricpro` documenta
-  `import SinricPro from 'sinricpro'` como si diera el singleton, pero bajo Node ESM
-  nativo (este proyecto usa `"type": "module"`) el default export de un paquete CJS es el
-  objeto de exports completo, no `exports.default` — `SinricPro.add(...)` compila pero
-  falla en runtime. Se centralizó el acceso correcto en `src/sinric.ts`
-  (`SinricPro.getInstance()`).
+- **B1 — estado mentiroso hacia Alexa**: ningún callback devuelve éxito sin confirmar el
+  cambio en WLED (`devices/result.ts`). Cuando algo cambia por otra causa (el Pomodoro termina
+  solo, un efecto apaga el ambilight) se le avisa a Alexa con un evento.
+- **B2 — sin reconexión de red**: `wled/client.ts` reintenta con backoff y timeout por
+  request; `index.ts` reintenta `SinricPro.begin()` con backoff exponencial; el puente arranca
+  aunque WLED no responda y la reconciliación lo retoma.
+- **B3 — credenciales en claro**: `.env` está en `.gitignore`; solo `.env.example` se versiona.
+- **Estado huérfano tras un crash**: el snapshot del Pomodoro y la intención del ambilight se
+  persisten en disco.
+- **Interop CJS/ESM del SDK**: `import SinricPro from 'sinricpro'` (como dice su README) no da
+  el singleton bajo Node ESM nativo. Usar siempre `sinricPro` desde `src/sinric.ts`.
 
 ## Roadmap
 
-- [x] Cliente HTTP de la API JSON de WLED con tipos TypeScript (`wled/client.ts`)
-- [x] Dispositivo A: Smart Light (power, brillo, color) sobre SinricPro
-- [x] Dispositivo B: Pomodoro (Custom Device: power + range controller)
-- [x] Snapshot / restore del estado del Segment 0, con persistencia en disco
-- [x] Render de progreso con interpolación de color verde→ámbar→rojo
-- [x] Secuencia de fin de sesión y restauración del efecto reactivo
-- [x] Reintentos con backoff ante caídas de red (WLED y conexión inicial a SinricPro)
-- [ ] Probar contra el ESP32 y la cuenta de SinricPro reales (todo lo anterior se validó
-      con mocks y fallas de red simuladas, no con hardware)
-- [ ] Reconciliación periódica del dispositivo de luces (`light.ts::reconcile`) — implementada,
-      falta confirmar en uso real que el intervalo de 15s no genere ruido de eventos
-- [ ] Tests automatizados (por ahora la validación fue manual, ver sección anterior)
+- [x] Leds: power, brillo, color, temperatura de color y efectos por voz
+- [x] Efecto "Música" (micrófono, laterales = bajos, centrales = espectro)
+- [x] Ambilight por voz vía `lor`, con pausa automática durante el Pomodoro
+- [x] Pomodoro solo en el central, con snapshot persistido y restauración
+- [x] Topología de 3 segmentos impuesta por el puente (`WLED_SEGMENTS`)
+- [x] Efectos resueltos por nombre (WLED puede renumerarlos entre versiones)
+- [x] Lógica validada en el prototipo Node contra un WLED simulado
+- [x] Firmware `firmware/alexa-bridge/` (ESP32 siempre encendido, OTA por Wi-Fi)
+- [ ] **Compilar y flashear el firmware; probar contra WLED y SinricPro reales**
+- [ ] Retirar el prototipo Node (`src/` salvo `src/ambilight/`) y su instalador de Windows
+- [ ] Afinar a ojo el efecto Música y comprobar que *Percent* se lee bien en el zig-zag central
+- [ ] Confirmar en uso real que la reconciliación cada 15 s no genera ruido de eventos
+- [ ] Tests automatizados
