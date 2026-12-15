@@ -23,6 +23,7 @@ param(
   [int]$HaloTop = 10,
   [double]$Curve = 2,
   [int]$Min = 6,
+  [string]$Wled = '192.168.0.248',  # vigilante: reinicia el ESP32 si WLED se traba ('' = desactivado)
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -57,7 +58,7 @@ Set-Content -Path (Join-Path $dest 'package.json') -Value '{ "type": "module", "
 
 $proxy = Join-Path $dest 'proxy.ts'
 $log = Join-Path $dest 'ambilight.log'
-$proxyArgs = "--com=$Com --baud=$Baud --udp=$Udp --halo-top=$HaloTop --curve=$Curve --min=$Min"
+$proxyArgs = "--com=$Com --baud=$Baud --udp=$Udp --halo-top=$HaloTop --curve=$Curve --min=$Min --wled=$Wled"
 # Linea de comando real: cmd /c ""node" "proxy" args >> "log" 2>&1"
 $cmdLine = 'cmd /c ""{0}" "{1}" {2} >> "{3}" 2>&1"' -f $node, $proxy, $proxyArgs, $log
 # Dentro de un literal de VBScript cada comilla va doble.

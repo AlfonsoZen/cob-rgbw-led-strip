@@ -35,6 +35,8 @@ const MIN_LEVEL = Number(arg('min', '6'));
 // Nivel en el que termina la caída (último bloque del halo); 0 = caída hasta negro.
 const FLOOR = Number(arg('floor', '0'));
 const zones = { ...DEFAULT_ZONES, haloTop: Number(arg('halo-top', String(DEFAULT_ZONES.haloTop))) };
+// IP de WLED para el vigilante (vacío = desactivado). ⚠️ Es DHCP sin reserva (CLAUDE.md D1).
+const WLED_IP = arg('wled', '192.168.0.248');
 
 const gains = buildGainMap(zones, CURVE, FLOOR);
 
@@ -97,10 +99,60 @@ function pump(): void {
   fs.write(fd, frame, 0, frame.length, null, (err) => {
     writing = false;
     if (err) console.error('[serial] error al escribir:', err.message);
-    else stats.sent++;
+    else {
+      stats.sent++;
+      lastSentOk = Date.now();
+    }
     pump();
   });
 }
+
+// ── Vigilante de WLED ───────────────────────────────────────────────────────
+// El lector serial de WLED se traba con ruido en el USB (p. ej. al reiniciar Windows o al
+// perder bytes) y ya no sale solo: sigue recibiendo bytes pero no entra en modo `live`.
+// Si estamos mandando tramas y WLED dice que no está en vivo (y no tiene el override
+// `lor` activado a propósito), se reinicia el ESP32 por HTTP. Máximo uno cada 2 min.
+let lastSentOk = 0;
+let lastReboot = 0;
+let notLiveSince = 0;
+
+async function wledJson(path: string, body?: object): Promise<Record<string, unknown>> {
+  const res = await fetch(`http://${WLED_IP}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: body ? { 'Content-Type': 'application/json' } : {},
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(3000),
+  });
+  return (await res.json()) as Record<string, unknown>;
+}
+
+async function watchdog(): Promise<void> {
+  const now = Date.now();
+  if (now - lastSentOk > 5_000) {
+    notLiveSince = 0; // no estamos mandando: que no esté en vivo es normal
+    return;
+  }
+  try {
+    const info = await wledJson('/json/info');
+    if (info['live'] === true) {
+      notLiveSince = 0;
+      return;
+    }
+    const state = await wledJson('/json/state');
+    if (state['lor'] !== 0) return; // pausa intencional (encendido por voz / Pomodoro)
+    if (!notLiveSince) notLiveSince = now;
+    // Dos chequeos seguidos sin `live` (~10 s) y fuera de la ventana de espera.
+    if (now - notLiveSince >= 9_000 && now - lastReboot > 120_000) {
+      console.log('[vigilante] WLED no recibe aunque mandamos tramas: reiniciando el ESP32');
+      lastReboot = now;
+      notLiveSince = 0;
+      await wledJson('/json/state', { rb: true });
+    }
+  } catch (err) {
+    console.error('[vigilante] WLED no responde:', (err as Error).message);
+  }
+}
+if (WLED_IP) setInterval(() => void watchdog(), 10_000).unref();
 
 // ── Entrada UDP desde HyperHDR ──────────────────────────────────────────────
 const sock = dgram.createSocket('udp4');
