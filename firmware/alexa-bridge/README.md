@@ -10,7 +10,8 @@ Alexa ─▶ SinricPro ─WebSocket─▶ alexa-bridge (este ESP32) ─HTTP─�
 ```
 
 Frases, dispositivos del portal y reglas entre comandos: ver el README de la raíz del repo.
-La lógica es la misma que se validó en el prototipo de Node (`src/control/controller.ts`).
+La lógica se validó primero en un prototipo de Node contra un WLED simulado (borrado; ver el
+commit `58ab9f9`).
 
 ## Archivos
 

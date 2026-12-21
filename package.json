@@ -1,21 +1,15 @@
 {
-  "name": "cob-rgbw-led-strip-bridge",
+  "name": "cob-rgbw-led-strip-tools",
   "version": "0.1.0",
-  "description": "Puente Node.js/TypeScript entre Alexa (SinricPro) y WLED para el workspace de tiras FCOB",
+  "description": "Herramientas de PC del workspace de luces: intermediario del ambilight (HyperHDR → WLED) y generador del layout de HyperHDR",
   "type": "module",
   "private": true,
   "engines": {
     "node": ">=23.6.0"
   },
   "scripts": {
-    "dev": "node --env-file=.env --watch src/index.ts",
-    "start": "node --env-file=.env src/index.ts",
-    "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "install:windows": "powershell.exe -ExecutionPolicy Bypass -File \"$(wslpath -w scripts/install-bridge-windows.ps1)\""
-  },
-  "dependencies": {
-    "sinricpro": "^5.1.0"
+    "layout": "node scripts/hyperhdr-layout.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

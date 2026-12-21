@@ -1,13 +1,23 @@
-# Proyecto: Workspace WLED "Stealth" + Audio Reactive + SinricPro (Node.js)
+# Proyecto: Workspace WLED "Stealth" + Audio Reactive + Alexa (SinricPro)
 
 ## Contexto del Proyecto
 Sistema de iluminación inteligente montado sobre paneles acústicos de MDF en mi escritorio.
 Controla 5 tiras FCOB (WS2811 a 24V) mediante un ESP32 con firmware WLED (Sound Reactive) y
 un micrófono I2S.
 
-El ESP32 opera de forma autónoma para los efectos reactivos al audio. El puente en
-**Node.js (TypeScript)** de `src/` lo integra con Alexa (vía SinricPro) y ejecuta una lógica
-de temporizador Pomodoro controlada por voz.
+El ESP32 opera de forma autónoma para los efectos reactivos al audio. Un **segundo ESP32**
+(`firmware/alexa-bridge/`, C++) lo integra con Alexa vía SinricPro y ejecuta el Pomodoro por
+voz. En la PC solo corre el ambilight (`src/ambilight/`, Node en Windows).
+
+### Dispositivos en la red (LAN `192.168.0.x`, gateway `192.168.0.1`)
+
+| IP | MAC | Qué es | Cómo hablarle |
+|---|---|---|---|
+| **192.168.0.248** | `1c:c3:ab:b4:d9:dc` | ESP32 con **WLED** (las tiras). Ambilight entra por USB COM7 | API JSON: `http://192.168.0.248/json/state` |
+| **192.168.0.133** | `1c:c3:ab:b5:0c:94` | ESP32 **alexa-bridge** (puente Alexa/SinricPro → WLED, ex wake-up-system). Firmware en `firmware/alexa-bridge/` | `GET /` estado JSON, `GET /log` log, `POST /update` OTA (`firmware/alexa-bridge/ota.sh`) |
+
+Ambas por DHCP: **reserva pendiente en el router** (Technicolor, `https://192.168.0.1`; ver D1).
+Si una IP deja de responder, verificar por MAC antes de asumir que el dispositivo se cayó.
 
 > **Convención de este documento:** ✅ = verificado contra el dispositivo real.
 > 🎯 = intención de diseño, todavía no implementada en el ESP32.
@@ -84,23 +94,22 @@ diagnóstico — bitácora completa de sospechosos y pruebas ya descartadas en
 
 **✅ Estado real del ESP32 (2026-12-14):** existe **un único segmento** (id 0, 0→240), y los 4
 presets guardados ("Two Dots", "Breathe", "Aurora", "Colorwaves") también son de un solo
-segmento. **El puente impone los 3 segmentos** de `WLED_SEGMENTS` al arrancar y en cada
-reconciliación (`src/wled/topology.ts`); los segmentos nuevos heredan el look del segmento 0.
-La separación de frecuencias se aplica con el efecto de voz **"Música"** (`src/effects.ts`).
+segmento. **El puente impone los 3 segmentos** de `SEGMENTS_INIT` (`firmware/alexa-bridge/src/config.h`)
+al arrancar y en cada reconciliación; los segmentos nuevos heredan el look del segmento 0.
+La separación de frecuencias se aplica con el efecto de voz **"Música"** (`firmware/alexa-bridge/src/effects.cpp`).
 
 > Nota histórica: el enunciado original hablaba de "Segment 0 = centrales, Segment 1 =
 > laterales" (2 segmentos). Quedó obsoleto con la topología zig-zag real: el central es el **1**.
 
 ---
 
-## 3. Puente Node.js (TypeScript) + SinricPro
+## 3. Puente Alexa (ESP32 + SinricPro)
 
 **Decisión 2026-12-14: el puente corre en un ESP32 siempre encendido** (el que antes era de
 `../wake-up-system`, proyecto pospuesto a 2027), en `firmware/alexa-bridge/` (C++/PlatformIO).
 Motivo: la PC suele estar apagada (el usuario trabaja desde una laptop) y el truco de emular
-Hue/Wemo ya no funciona con los Echo modernos; SinricPro en el propio ESP32 sí. El código Node
-de `src/` (salvo `src/ambilight/`) fue el prototipo de esa lógica, validado contra un WLED
-simulado; **borrarlo cuando el firmware funcione en el hardware real**.
+Hue/Wemo ya no funciona con los Echo modernos; SinricPro en el propio ESP32 sí. Hubo un
+prototipo en Node (borrado el 2026-12-15, ver el commit `58ab9f9` si hace falta consultarlo).
 
 Expone 3 dispositivos virtuales a Alexa vía SinricPro (caben en el plan gratuito de 3 si se
 borra el dispositivo "Computadora" de wake-up-system, que comparte cuenta) y le manda comandos
@@ -109,12 +118,11 @@ portal: **README** ("Comandos de voz", "Dispositivos en SinricPro").
 
 | Dispositivo | Tipo en SinricPro | Qué hace |
 |---|---|---|
-| **Leds** | Custom: Power, Brightness, Color, Color Temperature, Mode "Efecto" | Todo/nada, color sólido, blancos (RGB, sin canal blanco), brillo, efectos del catálogo (incl. "Música" = micrófono) |
-| **Pomodoro** | Custom: Power + Range "Minutos" | Sesión de N min solo en el central; laterales intactos |
+| **Leds** | Custom: Power, Color, Mode "Efecto" (plan gratis = máx. 3 capacidades) | Todo/nada, color sólido, efectos del catálogo (incl. "Música" = micrófono). El firmware también atiende Brightness y Color Temperature si se compran licencias |
+| **Pomodoro** | Custom: Power + Range "Minutos" | Sesión de N min solo en el central; laterales intactos. ⚠️ Alexa captura la palabra "pomodoro" como su propio temporizador: renombrar el dispositivo (p. ej. "Enfoque") y usar rutinas para la frase |
 | **Ambilight** | Switch | `lor` de WLED: 0 = muestra el USB de HyperHDR, 2 = lo ignora |
 
-**El controlador (`firmware/alexa-bridge/src/controller.cpp`; prototipo en
-`src/control/controller.ts`) es el único que le habla a WLED**. Reglas decididas por el usuario (2026-12-14):
+**El controlador (`firmware/alexa-bridge/src/controller.cpp`) es el único que le habla a WLED**. Reglas decididas por el usuario (2026-12-14):
 - Pedir color o efecto **apaga el ambilight** (si no, no se vería) y se le reporta a Alexa.
 - "Apaga las leds" apaga todo (ambilight y Pomodoro incluidos).
 - El Pomodoro pausa el ambilight y lo reanuda al terminar. **Pedir un color o efecto cancela
@@ -132,6 +140,8 @@ portal: **README** ("Comandos de voz", "Dispositivos en SinricPro").
 `firmware/alexa-bridge/ota.sh <ip>`. Estado y log sin cable en `http://<ip>/` y `/log`.
 Credenciales en `firmware/alexa-bridge/src/secrets.h` (gitignored). Detalle en su README.
 ⚠️ Ambos ESP32 son CP210x: el de WLED es COM7 (ambilight), no flashear ese.
+En el portal, "Restore Device State When Connect" debe estar **desactivado** en los 3
+dispositivos (si no, SinricPro reaplica su último estado cada vez que el puente se reinicia).
 
 ---
 
@@ -172,18 +182,14 @@ DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermedi
 
 ## 4. Estado actual del código
 
-- ✅ Compila limpio (`npm run typecheck`). Node ≥ 23.6 corre los `.ts` directo (imports con
-  extensión `.ts`, `erasableSyntaxOnly`: **nada de enums ni parameter properties**).
-- ✅ Probado contra un **WLED simulado** con la lista real de efectos/paletas (2026-12-14):
-  topología, color, efectos, ambilight, Pomodoro completo (progreso → descanso → restaurar),
-  crash recovery, reinicio del ESP32 y WLED caído.
-- ✅ Firmware `firmware/alexa-bridge/` flasheado (2026-12-14) en el ESP32 ex-wake-up-system:
-  MAC `1c:c3:ab:b5:0c:94`, IP **192.168.0.133** (DHCP sin reserva, igual que WLED: reservar
-  ambas). Verificado: Wi-Fi, impone los 3 segmentos en WLED, adopta el `lor` existente, web y
-  **OTA por Wi-Fi** (`./ota.sh 192.168.0.133`). PlatformIO en WSL: `~/.local/bin/pio` (vía uv).
-- ❌ SinricPro **desactivado** hasta poner los 3 device IDs reales en `secrets.h` (con IDs
-  inválidos o repetidos el firmware no arranca SinricPro, a propósito). Nada probado con Alexa.
-- ❌ Sin tests automatizados en el repo.
+- ✅ Firmware `firmware/alexa-bridge/` en el ESP32 ex-wake-up-system (MAC `1c:c3:ab:b5:0c:94`,
+  IP **192.168.0.133**). Probado con Alexa real (2026-12-15): ambilight, color, efectos y
+  Pomodoro (desde la app; por voz pendiente del renombrado). OTA por Wi-Fi:
+  `./ota.sh 192.168.0.133`. PlatformIO en WSL: `~/.local/bin/pio` (vía uv).
+- ✅ Herramientas de PC (`src/ambilight/`, `scripts/`): `npm run typecheck` limpio. Node ≥ 23.6
+  corre los `.ts` directo (imports con extensión `.ts`, `erasableSyntaxOnly`: **nada de enums
+  ni parameter properties**).
+- ❌ Sin tests automatizados.
 
 ### Lecciones heredadas de `../wake-up-system` (no re-cometerlas)
 - **B1 — estado mentiroso hacia Alexa:** ningún callback de SinricPro devuelve `true` sin haber
@@ -191,19 +197,19 @@ DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermedi
   `sendPowerStateEvent(false)` + `sendRangeValueEvent(0)` de vuelta.
 - **B2 — sin reconexión de red:** cada request a WLED tiene timeout explícito y retries
   acotados; `SinricPro.begin()` reintenta con backoff exponencial en vez de crashear.
-- **B3 — credenciales en claro:** `.env` está en `.gitignore`; solo `.env.example` se versiona.
-- **Interop CJS/ESM del SDK:** `import SinricPro from 'sinricpro'` (como dice el README del SDK)
-  **no** da el singleton bajo ESM nativo. Usar siempre `sinricPro` desde `src/sinric.ts`
-  (`SinricPro.getInstance()`).
+- **B3 — credenciales en claro:** van en `firmware/alexa-bridge/src/secrets.h` (gitignored;
+  plantilla `secrets.example.h`). El `.env` de la raíz quedó del prototipo, también ignorado.
+- **SDK de SinricPro para Arduino:** define funciones en sus headers → incluirlo en **un solo**
+  `.cpp` (`devices.cpp`). `SinricPro[id]` devuelve el dispositivo existente si el ID se repite
+  (con IDs repetidos el ESP32 truena en bucle; el firmware los valida). Los callbacks de Range
+  son punteros a función (sin capturas).
 
 ---
 
 ## 5. Entregables Esperados
-1. Código completo en Node.js (TypeScript), modular y comentado.
-2. Instrucciones de qué dispositivos exactos crear en el portal de SinricPro para que coincidan
-   con el código.
-3. Ejemplo de los payloads JSON que el script envía a WLED para el efecto del Pomodoro sin
-   afectar a las tiras laterales.
+1. Firmware del puente (C++/PlatformIO), modular y comentado.
+2. Instrucciones de qué dispositivos exactos crear en el portal de SinricPro (README).
+3. Ejemplo de los payloads JSON que el puente envía a WLED (README).
 
 ---
 
@@ -215,25 +221,23 @@ features que se implementen a continuación, así que no corregirlos a ciegas �
 si el feature nuevo los vuelve irrelevantes.
 
 ### D1 — La IP de WLED está en otra subred y es dinámica
-- [x] `.env.example` decía `WLED_IP=192.168.1.50`; ya dice `192.168.0.248`. La LAN real es `192.168.0.x`
-      (gateway `192.168.0.1`, host Windows `192.168.0.59`, ESP32 **`192.168.0.248`**).
-- [ ] El ESP32 toma IP por DHCP sin reserva → el bridge se rompe solo cuando cambie.
-      Opciones: reserva DHCP en el router, IP estática en WLED, o descubrimiento por mDNS
-      (`wled.local`) en el cliente. **Nota:** mDNS **no** resuelve desde WSL2 (probado), pero
-      el puente ahora corre en Windows, así que `WLED_IP=wled.local` es una opción (sin probar).
+- LAN `192.168.0.x` (gateway `192.168.0.1`). WLED **`192.168.0.248`** (MAC `1c:c3:ab:b4:d9:dc`),
+  puente **`192.168.0.133`** (MAC `1c:c3:ab:b5:0c:94`).
+- [ ] Ambos por DHCP sin reserva → el puente pierde a WLED si su IP cambia (el cliente HTTP del
+      ESP32 no resuelve `wled.local`). Solución: **reserva DHCP en el router** para ambas MAC.
 
 ### D2 — ✅ Resuelto (2026-12-14)
-- Efectos y paletas se resuelven por nombre (`src/wled/catalog.ts`). De paso: *Percent* usa
-  `ix` 0–100 (no 0–255) como porcentaje lleno; corregido en `session.ts`.
+- Efectos y paletas se resuelven por nombre (`firmware/alexa-bridge/src/wled.cpp`).
 
 ### D3 — Topología de 3 segmentos: impuesta por el puente (decidido 2026-12-14)
-- [x] El puente crea los 3 segmentos de `WLED_SEGMENTS` si no existen (`src/wled/topology.ts`).
+- [x] El puente crea los 3 segmentos de `SEGMENTS_INIT` si no existen (`controller.cpp`).
 - [x] Separación de frecuencias: efecto de voz "Música" (laterales Gravcenter, central Freqwave).
       Valores iniciales, falta afinar a ojo.
 - [x] Comentarios "Segment 0" para el central: limpiados.
 - [ ] Los 4 presets de WLED siguen siendo de un solo segmento: si se cargan desde la app de
       WLED, la reconciliación vuelve a partir en 3 (heredando el look). Regrabarlos es opcional.
-- [ ] Al cortar las tiras: `WLED_SEGMENTS=0-48,48-156,156-204` en `.env` y reinstalar.
+- [ ] Al cortar las tiras: `SEGMENTS_INIT` = `{0,48},{48,156},{156,204}` y `POMODORO_COLUMNS`
+      en `firmware/alexa-bridge/src/config.h`, y `./ota.sh`.
 
 ### D4 — El hardware es RGB, no RGBW
 - [ ] El repo se llama `cob-rgbw-led-strip` pero el dispositivo reporta `rgbw: false`, `lc: 1`,
