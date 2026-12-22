@@ -58,7 +58,7 @@ de rutina ganan sobre los temporizadores de Alexa. Una rutina por frase.
                                      │ 192.168.0.133       │                    │ 192.168.0.248│
                                      └─────────────────────┘                    └──────▲───────┘
    PC Windows (solo cuando está prendida):                                             │
-   HyperHDR ─udp─▶ intermediario (src/ambilight) ─────── USB Adalight (COM7) ──────────┘
+   HyperHDR ─udp─▶ intermediario (src/ambilight) ─────── USB Adalight (auto) ──────────┘
                                                   INMP441 (I2S) ─▶ efectos de audio en WLED
 ```
 

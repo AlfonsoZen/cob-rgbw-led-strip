@@ -17,7 +17,7 @@
   powershell.exe -ExecutionPolicy Bypass -File "$(wslpath -w scripts/install-ambilight-windows.ps1)" -Uninstall
 #>
 param(
-  [string]$Com = 'COM7',
+  [string]$Com = 'auto',     # auto = busca en qué puerto contesta WLED
   [int]$Baud = 115200,      # más alto traba el lector serial de WLED en este ESP32
   [int]$Udp = 19446,        # debe coincidir con el device `udpraw` de HyperHDR
   [int]$HaloTop = 10,

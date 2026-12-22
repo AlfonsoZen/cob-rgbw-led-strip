@@ -13,7 +13,7 @@ voz. En la PC solo corre el ambilight (`src/ambilight/`, Node en Windows).
 
 | IP | MAC | Qué es | Cómo hablarle |
 |---|---|---|---|
-| **192.168.0.248** | `1c:c3:ab:b4:d9:dc` | ESP32 con **WLED** (las tiras). Ambilight entra por USB COM7 | API JSON: `http://192.168.0.248/json/state` |
+| **192.168.0.248** | `1c:c3:ab:b4:d9:dc` | ESP32 con **WLED** (las tiras). Ambilight entra por USB (COM variable) | API JSON: `http://192.168.0.248/json/state` |
 | **192.168.0.133** | `1c:c3:ab:b5:0c:94` | ESP32 **alexa-bridge** (puente Alexa/SinricPro → WLED, ex wake-up-system). Firmware en `firmware/alexa-bridge/` | `GET /` estado JSON, `GET /log` log, `POST /update` OTA (`firmware/alexa-bridge/ota.sh`) |
 
 Ambas por DHCP: **reserva pendiente en el router** (Technicolor, `https://192.168.0.1`; ver D1).
@@ -139,7 +139,7 @@ portal: **README** ("Comandos de voz", "Dispositivos en SinricPro").
 **Firmware**: primera carga por USB (usbipd → WSL); después por Wi-Fi con
 `firmware/alexa-bridge/ota.sh <ip>`. Estado y log sin cable en `http://<ip>/` y `/log`.
 Credenciales en `firmware/alexa-bridge/src/secrets.h` (gitignored). Detalle en su README.
-⚠️ Ambos ESP32 son CP210x: el de WLED es COM7 (ambilight), no flashear ese.
+⚠️ Ambos ESP32 son CP210x: el COM del de WLED cambia; confirmar la MAC antes de flashear.
 En el portal, "Restore Device State When Connect" debe estar **desactivado** en los 3
 dispositivos (si no, SinricPro reaplica su último estado cada vez que el puente se reinicia).
 
@@ -149,7 +149,7 @@ dispositivos (si no, SinricPro reaplica su último estado cada vez que el puente
 
 ```
 DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermediario (Node Windows)
-                                                                  ─Adalight USB COM7 @115200→ ESP32/WLED
+                                                                  ─Adalight USB (COM auto) @115200→ ESP32/WLED
 ```
 
 - **HyperHDR** (Windows nativo, `localhost:8090`) captura la pantalla y muestrea zonas según el
@@ -169,6 +169,10 @@ DirectX (DISPLAY1) → HyperHDR (Windows) ─udpraw 127.0.0.1:19446→ intermedi
   reinicia sola si se cae, log en `ambilight.log`). **Tras cambiar `src/ambilight/` hay que
   reinstalar**, y `-HaloTop` debe coincidir con el `--halo-top` del layout de HyperHDR.
   HyperHDR arranca por `HKCU\...\Run` (entrada "HyperHDR").
+- **Puerto COM autodetectado** (2026-12-21): hay varias placas CP210x y Windows puede
+  intercambiarles el COM (WLED pasó de COM7 a COM13). El intermediario busca cuál contesta
+  `WLED` al byte `v`. El vigilante confirma el puerto antes de reiniciar WLED, y reinicia una
+  sola vez por falla. No asumir COM7 al flashear: identificar la placa por MAC.
 - **No subir de 115200 baud**: a 230400+ el lector serial de WLED pierde bytes, se desincroniza
   y se traba hasta reiniciar el ESP32.
 - **Netflix/Claro Video**: solo se capturan con la aceleración por hardware del navegador
