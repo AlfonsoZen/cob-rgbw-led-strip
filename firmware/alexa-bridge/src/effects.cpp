@@ -25,9 +25,12 @@ const EffectDef EFFECTS[] = {
     // ignoran y todas siguen el volumen. ix = sensibilidad, sx = velocidad de caída.
     // Colores sólidos para no destellar en blanco; el 2º color es el fondo.
     {"Musica", "escuchar|escucha|microfono|audio|fiesta|ritmo",
-     R"({"fx":"Gravimeter","pal":"* Color 1","sx":128,"ix":128,"c1":4,"c2":14,"o1":true,"col":[[150,0,255],[0,0,0],[0,0,0]]})",
-     R"({"fx":"Gravimeter","pal":"* Color 1","sx":128,"ix":128,"c1":0,"c2":2,"o1":true,"col":[[0,0,255],[0,0,0],[0,0,0]]})",
-     true, true},
+     R"({"fx":"Gravimeter","pal":"* Color 1","sx":128,"ix":110,"c1":4,"c2":14,"o1":true,"col":[[150,0,255],[0,0,0],[0,0,0]]})",
+     R"({"fx":"Gravimeter","pal":"* Color 1","sx":128,"ix":110,"c1":0,"c2":2,"o1":true,"col":[[0,0,255],[0,0,0],[0,0,0]]})",
+     true, true,
+     // Central de en medio = voz (aproximada): o2 sigue 430-3015 Hz y frena los golpes de
+     // batería; c3 = descuento del fondo sostenido (0-31). ix alto: rinde la mitad que las vecinas.
+     R"({"fx":"Gravimeter","pal":"* Color 1","sx":128,"ix":200,"c1":5,"c2":11,"c3":8,"o1":true,"o2":true,"col":[[150,0,255],[0,0,0],[0,0,0]]})"},
 };
 const size_t EFFECT_COUNT = sizeof(EFFECTS) / sizeof(EFFECTS[0]);
 

@@ -1,8 +1,41 @@
+diff --git a/usermods/audioreactive/audio_reactive.cpp b/usermods/audioreactive/audio_reactive.cpp
+index 196fba3..5ad2192 100644
+--- a/usermods/audioreactive/audio_reactive.cpp
++++ b/usermods/audioreactive/audio_reactive.cpp
+@@ -225,6 +225,7 @@ static uint64_t sampleTime = 0;
+ 
+ // FFT Task variables (filtering and post-processing)
+ static float   fftCalc[NUM_GEQ_CHANNELS] = {0.0f};                    // Try and normalize fftBin values to a max of 4096, so that 4096/16 = 256.
++float geqUnclipped[NUM_GEQ_CHANNELS] = {0.0f};                       // same scale as fftResult[] but without the 0-255 clipping (Gravimeter "By band")
+ static float   fftAvg[NUM_GEQ_CHANNELS] = {0.0f};                     // Calculated frequency channel results, with smoothing (used if dynamics limiter is ON)
+ #ifdef SR_DEBUG
+ static float   fftResultMax[NUM_GEQ_CHANNELS] = {0.0f};               // A table used for testing to determine how our post-processing is working.
+@@ -715,6 +716,7 @@ static void postProcessFFTResults(bool noiseGateOpen, int numberOfChannels) // p
+         if (post_gain < 1.0f) post_gain = ((post_gain -1.0f) * 0.8f) +1.0f;
+         currentResult *= post_gain;
+       }
++      geqUnclipped[i] = max(currentResult, 0.0f);
+       fftResult[i] = constrain((int)currentResult, 0, 255);
+     }
+ }
 diff --git a/wled00/FX.cpp b/wled00/FX.cpp
-index 99ded1b..ecb6b20 100644
+index 99ded1b..429d0e3 100644
 --- a/wled00/FX.cpp
 +++ b/wled00/FX.cpp
-@@ -6812,6 +6812,20 @@ void mode_gravcenter_base(unsigned mode) {
+@@ -6792,9 +6792,12 @@ static const char _data_FX_MODE_2DWAVERLY[] PROGMEM = "Waverly@Amplification,Sen
+ #endif // WLED_DISABLE_2D
+ 
+ // Gravity struct requited for GRAV* effects
++extern float geqUnclipped[] __attribute__((weak)); // audio_reactive.cpp: GEQ bands before clipping to 255 (null without the usermod)
+ typedef struct Gravity {
+   int    topLED;
+   int    gravityCounter;
++  float  floorLevel;  // Gravimeter "Voice": sustained background in the voice bands
++  float  highsAvg;    // Gravimeter "Voice": short-term average of the highs, to spot drum hits
+ } gravity;
+ 
+ ///////////////////////
+@@ -6812,6 +6815,40 @@ void mode_gravcenter_base(unsigned mode) {
  
    um_data_t *um_data = getAudioData();
    float   volumeSmth  = *(float*)  um_data->u_data[0];
@@ -10,25 +43,57 @@ index 99ded1b..ecb6b20 100644
 +    const uint8_t *fftResult = (uint8_t*)um_data->u_data[2];
 +    const unsigned lo = min((unsigned)SEGMENT.custom1, 15U);
 +    const unsigned hi = constrain((unsigned)SEGMENT.custom2, lo, 15U);
-+    uint8_t level = 0;
-+    for (unsigned b = lo; b <= hi; b++) level = max(level, fftResult[b]);
-+    // same dynamics as the volume limiter defaults (rise 80ms, fall 1400ms); raw GEQ bands drop much faster and look jumpy
-+    float smoothed = SEGENV.aux0 / 256.0f;
 +    const float dt = constrain((int)(strip.now - SEGENV.step), 1, 1000);
-+    smoothed += constrain((float)level - smoothed, -196.0f * dt / 1400.0f, 196.0f * dt / 80.0f);
-+    SEGENV.aux0 = (uint16_t)(constrain(smoothed, 0.0f, 255.0f) * 256.0f);
++    // loud music pins fftResult[] at 255 and the bars would sit flat at their ceiling: use the unclipped level there
++    auto band = [fftResult](unsigned b) -> float {
++      return (fftResult[b] == 255 && geqUnclipped) ? max(255.0f, geqUnclipped[b]) : fftResult[b];
++    };
++    float level = 0;
++    float riseMs = 80.0f;
++    if (SEGMENT.check2) { // "Voice": approximate vocals. No real separation - favours sustained energy spread over the bands
++      float peak = 0;
++      for (unsigned b = lo; b <= hi; b++) { level += band(b); peak = max(peak, band(b)); }
++      level = 0.5f * (level / (hi - lo + 1) + peak); // half mean, half max: a voice fills many bands with harmonics
++      // discount steady background (pads, hiss): follows drops in ~0.3s but creeps up in ~6s
++      gravcen->floorLevel += (level - gravcen->floorLevel) * min(1.0f, dt / (level < gravcen->floorLevel ? 300.0f : 6000.0f));
++      // snare/hi-hat: sudden jump in the highs -> rise much slower while it lasts
++      const float highs = (fftResult[13] + fftResult[14] + fftResult[15]) / 3.0f;
++      const bool drumHit = highs > gravcen->highsAvg + 45.0f;
++      gravcen->highsAvg += (highs - gravcen->highsAvg) * min(1.0f, dt / 250.0f);
++      level = max(0.0f, level - (SEGMENT.custom3 / 31.0f) * gravcen->floorLevel); // custom3: background discount, 0-100%
++      riseMs = drumHit ? 500.0f : 140.0f;           // slower rise, much slower on drum hits: they die out before getting high
++    } else {
++      for (unsigned b = lo; b <= hi; b++) level = max(level, band(b));
++    }
++    // same dynamics as the volume limiter defaults (rise 80ms, fall 1400ms); raw GEQ bands drop much faster and look jumpy
++    level = min(level, min(1000.0f, 65025.0f / max(1, (int)SEGMENT.intensity))); // nothing above a full bar: it would hang at the top before falling
++    float smoothed = SEGENV.aux0 / 64.0f;
++    smoothed += constrain(level - smoothed, -196.0f * dt / 1400.0f, 196.0f * dt / riseMs);
++    SEGENV.aux0 = (uint16_t)(constrain(smoothed, 0.0f, 1000.0f) * 64.0f);
 +    SEGENV.step = strip.now;
 +    volumeSmth = smoothed;
 +  }
  
    if(mode == 1) SEGMENT.fade_out(253);  // //Gravcentric
    else if(mode == 2) SEGMENT.fade_out(249);  // Gravimeter
-@@ -6906,7 +6920,7 @@ static const char _data_FX_MODE_GRAVCENTRIC[] PROGMEM = "Gravcentric@Rate of fal
+@@ -6851,9 +6888,10 @@ void mode_gravcenter_base(unsigned mode) {
+     }
+   }
+   else if(mode == 2) { //Gravimeter
++    // clamp the blend: at full height segmentSampleAvg*8 reaches 256, which wrapped to 0 and turned the whole bar black
+     for (int i=0; i<tempsamp; i++) {
+       uint8_t index = perlin8(i*segmentSampleAvg+strip.now, 5000+i*segmentSampleAvg);
+-      SEGMENT.setPixelColor(i, color_blend(SEGCOLOR(1), SEGMENT.color_from_palette(index, false, PALETTE_SOLID_WRAP, 0), uint8_t(segmentSampleAvg*8)));
++      SEGMENT.setPixelColor(i, color_blend(SEGCOLOR(1), SEGMENT.color_from_palette(index, false, PALETTE_SOLID_WRAP, 0), uint8_t(min(segmentSampleAvg*8, 255.0f))));
+     }
+     if (gravcen->topLED > 0) {
+       SEGMENT.setPixelColor(gravcen->topLED, SEGMENT.color_from_palette(strip.now, false, PALETTE_SOLID_WRAP, 0));
+@@ -6906,7 +6944,7 @@ static const char _data_FX_MODE_GRAVCENTRIC[] PROGMEM = "Gravcentric@Rate of fal
  void mode_gravimeter(void) {                // Gravmeter. By Andrew Tuline.
   mode_gravcenter_base(2);
  }
 -static const char _data_FX_MODE_GRAVIMETER[] PROGMEM = "Gravimeter@Rate of fall,Sensitivity;!,!;!;1v;ix=128,m12=2,si=0"; // Circle, Beatsin
-+static const char _data_FX_MODE_GRAVIMETER[] PROGMEM = "Gravimeter@Rate of fall,Sensitivity,Low band (0-15),High band (0-15),,By band;!,!;!;1vf;ix=128,m12=2,si=0"; // Circle, Beatsin
++static const char _data_FX_MODE_GRAVIMETER[] PROGMEM = "Gravimeter@Rate of fall,Sensitivity,Low band (0-15),High band (0-15),Voice: background cut,By band,Voice;!,!;!;1vf;ix=128,m12=2,si=0"; // Circle, Beatsin
  
  
  ///////////////////////

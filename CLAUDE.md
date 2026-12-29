@@ -40,7 +40,7 @@ Valores ✅ leídos del dispositivo el **2026-10-10** (`/json/info`, `/json/cfg`
 | Canales | **RGB puro — sin canal blanco** (`rgbw: false`, `lc: 1`), pese al nombre del repo |
 | Límite ABL | 10,000 mA (corregido desde los 850 mA por defecto) |
 | FPS objetivo | 42 |
-| Micrófono | INMP441 (I2S digital) en pines **32 / 15 / 14** — gain 5, squelch 25, AGC off (2026-12-29: con gain 60 se saturaba con el teclado; con 10 las barras subían demasiado a volumen normal) |
+| Micrófono | INMP441 (I2S digital) en pines **32 / 15 / 14** — gain 2, squelch 25, AGC off (2026-12-29: con gain 60 se saturaba con el teclado; con 10, 5 y 3 las barras llegaban demasiado al tope) |
 | AudioReactive | activo y procesando |
 
 **Tiras y topología de la cadena** (según `HARDWARE_DEBUG.md`, consistente con los 240 px
@@ -237,6 +237,7 @@ si el feature nuevo los vuelve irrelevantes.
 - [x] El puente crea los 3 segmentos de `SEGMENTS_INIT` si no existen (`controller.cpp`).
 - [x] Efecto de voz "Música" (2026-12-29): **mismo efecto en todas** (Gravimeter, barras que
       suben): laterales azul en graves (bandas 0-2), centrales morado en medios/agudos (4-14)
+      y la de en medio en **voz** (o2, bandas 5-11; mismo color, pedido del usuario)
       en 3 columnas paralelas (`SEGMENTS_PARALLEL`, 5 segmentos; el puente acepta ambas
       topologías). El usuario descartó Freqwave (zigzag en serie, verde/rosado) y la paleta Lava
       (destellos blancos). También rechazó mezclar dos efectos y los pulsos de PS Sonic Stream.

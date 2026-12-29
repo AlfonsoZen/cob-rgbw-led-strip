@@ -16,7 +16,8 @@ const Column kColumns[] = POMODORO_COLUMNS;
 const uint8_t kBarColor[3] = {POMODORO_COLOR};
 const uint8_t kRestColor[3] = {POMODORO_REST_COLOR};
 constexpr int kCentral = 1;
-const char *const kLookKeys[] = {"on", "bri", "col", "fx", "sx", "ix", "pal", "c1", "c2", "c3"};
+constexpr int kMiddle = 3;  // central de en medio en la topología paralela
+const char *const kLookKeys[] = {"on", "bri", "col", "fx", "sx", "ix", "pal", "c1", "c2", "c3", "o1", "o2", "o3"};
 
 Preferences prefs;
 
@@ -65,7 +66,7 @@ void restoreCentral(const JsonDocument &snap, JsonArray segs) {
   const bool parallel = snap["par"] | false;
   auto add = [&](const Seg &g) {
     JsonObject s = segs.add<JsonObject>();
-    copyLook(snap["seg"], s);
+    copyLook(parallel && g.id == kMiddle && !snap["mid"].isNull() ? snap["mid"] : snap["seg"], s);
     setGeometry(s, g);
     s["frz"] = false;  // la barra dejó el segmento congelado
   };
@@ -172,7 +173,9 @@ bool Controller::setEffect(const EffectDef &def) {
     const bool lateral = g.id == 0 || g.id == 2;
     JsonObject s = segs.add<JsonObject>();
     setGeometry(s, g);
-    return renderLook(wled_, lateral && def.laterals ? def.laterals : def.look, g.id, s);
+    const char *look = lateral && def.laterals ? def.laterals
+                       : def.parallel && g.id == kMiddle && def.middle ? def.middle : def.look;
+    return renderLook(wled_, look, g.id, s);
   };
   if (def.parallel) {
     for (const Seg &g : kParallel) if (!add(g)) return false;
@@ -211,6 +214,7 @@ bool Controller::startPomodoro(int minutes) {
     snapshot_["on"] = state["on"] | true;
     snapshot_["par"] = matches(state, kParallel);  // al terminar vuelve a las 3 columnas
     copyLook(findSeg(state, kCentral), snapshot_["seg"].to<JsonObject>());
+    if (snapshot_["par"]) copyLook(findSeg(state, kMiddle), snapshot_["mid"].to<JsonObject>());
   }
 
   Phase prev = phase_;

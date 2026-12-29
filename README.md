@@ -133,9 +133,9 @@ WLED no los rompe). Los cuatro primeros copian los presets que ya estaban guarda
 
 **Música** enciende el micrófono (`AudioReactive.on`): todas las tiras usan *Gravimeter*
 (barras que suben), laterales en azul con los graves (43–216 Hz) y centrales en morado con
-medios y agudos (301–7106 Hz). Requiere el WLED modificado de `firmware/wled/`; en uno original
+medios y agudos (301–7106 Hz), salvo la de en medio, que aproxima la **voz** (430–3015 Hz). Requiere el WLED modificado de `firmware/wled/`; en uno original
 todas siguen el volumen. También está como preset 5 ("Música") en la pestaña *Presets* de WLED
-(apagar antes el ambilight). Sensibilidad: *Gain* en Config → Usermods → AudioReactive (hoy 5).
+(apagar antes el ambilight). Sensibilidad: *Gain* en Config → Usermods → AudioReactive (hoy 2); por barra, el `ix` de "Musica" en `effects.cpp` (laterales y centrales 110, voz 200; las laterales suben más a propósito: hay subwoofer).
 Usa 5 segmentos en vez de 3
 (`SEGMENTS_PARALLEL` en `config.h`) para que las 3 centrales suban a la vez desde la primera
 fila visible; cualquier otro color o efecto vuelve a los 3 normales.
@@ -188,11 +188,11 @@ Todos van por `POST http://192.168.0.248/json/state`. Los índices de efecto (`f
 
 ```json
 { "on": true, "lor": 2, "AudioReactive": { "on": true }, "seg": [
-  { "id": 0, "start": 0,   "stop": 60,  "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 0, "c2": 2, "o1": true, "col": [[0,0,255],[0,0,0],[0,0,0]] },
-  { "id": 1, "start": 60,  "stop": 94,  "rev": true,  "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] },
-  { "id": 2, "start": 180, "stop": 240, "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 0, "c2": 2, "o1": true, "col": [[0,0,255],[0,0,0],[0,0,0]] },
-  { "id": 3, "start": 106, "stop": 140, "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] },
-  { "id": 4, "start": 140, "stop": 174, "rev": true,  "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] }
+  { "id": 0, "start": 0,   "stop": 60,  "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 110, "c1": 0, "c2": 2, "o1": true, "col": [[0,0,255],[0,0,0],[0,0,0]] },
+  { "id": 1, "start": 60,  "stop": 94,  "rev": true,  "fx": 132, "pal": 2, "sx": 128, "ix": 110, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] },
+  { "id": 2, "start": 180, "stop": 240, "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 110, "c1": 0, "c2": 2, "o1": true, "col": [[0,0,255],[0,0,0],[0,0,0]] },
+  { "id": 3, "start": 106, "stop": 140, "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 200, "c1": 5, "c2": 11, "c3": 8, "o1": true, "o2": true, "col": [[150,0,255],[0,0,0],[0,0,0]] },
+  { "id": 4, "start": 140, "stop": 174, "rev": true,  "fx": 132, "pal": 2, "sx": 128, "ix": 110, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] }
 ] }
 ```
 
