@@ -134,7 +134,9 @@ WLED no los rompe). Los cuatro primeros copian los presets que ya estaban guarda
 **Música** enciende el micrófono (`AudioReactive.on`): todas las tiras usan *Gravimeter*
 (barras que suben), laterales en azul con los graves (43–216 Hz) y centrales en morado con
 medios y agudos (301–7106 Hz). Requiere el WLED modificado de `firmware/wled/`; en uno original
-todas siguen el volumen. Usa 5 segmentos en vez de 3
+todas siguen el volumen. También está como preset 5 ("Música") en la pestaña *Presets* de WLED
+(apagar antes el ambilight). Sensibilidad: *Gain* en Config → Usermods → AudioReactive (hoy 5).
+Usa 5 segmentos en vez de 3
 (`SEGMENTS_PARALLEL` en `config.h`) para que las 3 centrales suban a la vez desde la primera
 fila visible; cualquier otro color o efecto vuelve a los 3 normales.
 

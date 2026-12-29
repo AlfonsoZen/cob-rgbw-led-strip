@@ -40,7 +40,7 @@ Valores ✅ leídos del dispositivo el **2026-10-10** (`/json/info`, `/json/cfg`
 | Canales | **RGB puro — sin canal blanco** (`rgbw: false`, `lc: 1`), pese al nombre del repo |
 | Límite ABL | 10,000 mA (corregido desde los 850 mA por defecto) |
 | FPS objetivo | 42 |
-| Micrófono | INMP441 (I2S digital) en pines **32 / 15 / 14** — gain 10, squelch 25, AGC off (2026-12-29: con gain 60 se saturaba hasta con el teclado) |
+| Micrófono | INMP441 (I2S digital) en pines **32 / 15 / 14** — gain 5, squelch 25, AGC off (2026-12-29: con gain 60 se saturaba con el teclado; con 10 las barras subían demasiado a volumen normal) |
 | AudioReactive | activo y procesando |
 
 **Tiras y topología de la cadena** (según `HARDWARE_DEBUG.md`, consistente con los 240 px
