@@ -40,7 +40,7 @@ Valores ✅ leídos del dispositivo el **2026-10-10** (`/json/info`, `/json/cfg`
 | Canales | **RGB puro — sin canal blanco** (`rgbw: false`, `lc: 1`), pese al nombre del repo |
 | Límite ABL | 10,000 mA (corregido desde los 850 mA por defecto) |
 | FPS objetivo | 42 |
-| Micrófono | INMP441 (I2S digital) en pines **32 / 15 / 14** — gain 60, squelch 10, AGC off |
+| Micrófono | INMP441 (I2S digital) en pines **32 / 15 / 14** — gain 10, squelch 25, AGC off (2026-12-29: con gain 60 se saturaba hasta con el teclado) |
 | AudioReactive | activo y procesando |
 
 **Tiras y topología de la cadena** (según `HARDWARE_DEBUG.md`, consistente con los 240 px
@@ -235,12 +235,17 @@ si el feature nuevo los vuelve irrelevantes.
 
 ### D3 — Topología de 3 segmentos: impuesta por el puente (decidido 2026-12-14)
 - [x] El puente crea los 3 segmentos de `SEGMENTS_INIT` si no existen (`controller.cpp`).
-- [x] Separación de frecuencias: efecto de voz "Música" (laterales Gravcenter, central Freqwave).
-      Valores iniciales, falta afinar a ojo.
+- [x] Efecto de voz "Música" (2026-12-29): **mismo efecto en todas** (Gravimeter, barras que
+      suben): laterales azul en graves (bandas 0-2), centrales morado en medios/agudos (4-14)
+      en 3 columnas paralelas (`SEGMENTS_PARALLEL`, 5 segmentos; el puente acepta ambas
+      topologías). El usuario descartó Freqwave (zigzag en serie, verde/rosado) y la paleta Lava
+      (destellos blancos). También rechazó mezclar dos efectos y los pulsos de PS Sonic Stream.
+- [x] El ESP32 de las tiras corre un **WLED 16.0.1 modificado** (`firmware/wled/`: Gravimeter por
+      bandas). Actualizarlo con un binario oficial pierde la separación de frecuencias.
 - [x] Comentarios "Segment 0" para el central: limpiados.
 - [ ] Los 4 presets de WLED siguen siendo de un solo segmento: si se cargan desde la app de
       WLED, la reconciliación vuelve a partir en 3 (heredando el look). Regrabarlos es opcional.
-- [ ] Al cortar las tiras: `SEGMENTS_INIT` = `{0,48},{48,156},{156,204}` y `POMODORO_COLUMNS`
+- [ ] Al cortar las tiras: `SEGMENTS_INIT` = `{0,48},{48,156},{156,204}`, `SEGMENTS_PARALLEL` y `POMODORO_COLUMNS`
       en `firmware/alexa-bridge/src/config.h`, y `./ota.sh`.
 
 ### D4 — El hardware es RGB, no RGBW

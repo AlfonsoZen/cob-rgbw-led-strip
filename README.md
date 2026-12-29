@@ -131,8 +131,12 @@ El controlador del firmware es el único que le habla a WLED:
 WLED (no índices: se resuelven contra `/json/eff` y `/json/pal`, así que una actualización de
 WLED no los rompe). Los cuatro primeros copian los presets que ya estaban guardados.
 
-**Música** enciende el micrófono (`AudioReactive.on`): laterales con *Gravcenter* (bajos,
-sensibilidad alta) y centrales con *Freqwave* (espectro). Valores iniciales, afinar a ojo.
+**Música** enciende el micrófono (`AudioReactive.on`): todas las tiras usan *Gravimeter*
+(barras que suben), laterales en azul con los graves (43–216 Hz) y centrales en morado con
+medios y agudos (301–7106 Hz). Requiere el WLED modificado de `firmware/wled/`; en uno original
+todas siguen el volumen. Usa 5 segmentos en vez de 3
+(`SEGMENTS_PARALLEL` en `config.h`) para que las 3 centrales suban a la vez desde la primera
+fila visible; cualquier otro color o efecto vuelve a los 3 normales.
 
 Para agregar un efecto: añadirlo al catálogo **y** como valor del modo "Efecto" en el portal.
 
@@ -182,9 +186,11 @@ Todos van por `POST http://192.168.0.248/json/state`. Los índices de efecto (`f
 
 ```json
 { "on": true, "lor": 2, "AudioReactive": { "on": true }, "seg": [
-  { "id": 0, "fx": 156, "pal": 8, "sx": 128, "ix": 200 },
-  { "id": 1, "fx": 137, "pal": 0, "sx": 128, "ix": 128 },
-  { "id": 2, "fx": 156, "pal": 8, "sx": 128, "ix": 200 }
+  { "id": 0, "start": 0,   "stop": 60,  "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 0, "c2": 2, "o1": true, "col": [[0,0,255],[0,0,0],[0,0,0]] },
+  { "id": 1, "start": 60,  "stop": 94,  "rev": true,  "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] },
+  { "id": 2, "start": 180, "stop": 240, "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 0, "c2": 2, "o1": true, "col": [[0,0,255],[0,0,0],[0,0,0]] },
+  { "id": 3, "start": 106, "stop": 140, "rev": false, "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] },
+  { "id": 4, "start": 140, "stop": 174, "rev": true,  "fx": 132, "pal": 2, "sx": 128, "ix": 128, "c1": 4, "c2": 14, "o1": true, "col": [[150,0,255],[0,0,0],[0,0,0]] }
 ] }
 ```
 
@@ -243,5 +249,5 @@ directo).
 - [x] Puente en un ESP32 siempre encendido, OTA por Wi-Fi
 - [ ] Frase de voz del Pomodoro (renombrar a "Enfoque" + rutinas)
 - [ ] Reservar en el router las IPs de ambos ESP32
-- [ ] Afinar a ojo el efecto Música
+- [x] Afinar a ojo el efecto Música (2026-12-29: barras por frecuencia, `firmware/wled/`)
 - [ ] Al cortar las tiras: segmentos y columnas en `config.h`, layout de HyperHDR

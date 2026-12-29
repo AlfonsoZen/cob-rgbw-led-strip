@@ -6,6 +6,11 @@
 namespace {
 struct Range { int start, stop; };
 const Range kSegments[3] = SEGMENTS_INIT;
+struct Seg { int id, start, stop; bool rev; };
+const Seg kNormal[] = {{0, kSegments[0].start, kSegments[0].stop, false},
+                       {1, kSegments[1].start, kSegments[1].stop, false},
+                       {2, kSegments[2].start, kSegments[2].stop, false}};
+const Seg kParallel[] = SEGMENTS_PARALLEL;
 struct Column { int bottom, top; };
 const Column kColumns[] = POMODORO_COLUMNS;
 const uint8_t kBarColor[3] = {POMODORO_COLOR};
@@ -26,6 +31,48 @@ JsonObjectConst findSeg(const JsonDocument &state, int id) {
     if ((s["id"] | -1) == id) return s;
   }
   return JsonObjectConst();
+}
+
+void setGeometry(JsonObject seg, const Seg &g) {
+  seg["id"] = g.id;
+  seg["start"] = g.start;
+  seg["stop"] = g.stop;
+  seg["rev"] = g.rev;
+}
+
+/** Borra los segmentos extra de la topología paralela (WLED ignora los que no existen). */
+void removeExtras(JsonArray segs) {
+  for (const Seg &g : kParallel) {
+    if (g.id < 3) continue;
+    JsonObject del = segs.add<JsonObject>();
+    del["id"] = g.id;
+    del["stop"] = 0;
+  }
+}
+
+template <size_t N>
+bool matches(const JsonDocument &state, const Seg (&topo)[N]) {
+  if (state["seg"].size() != N) return false;
+  for (const Seg &g : topo) {
+    JsonObjectConst s = findSeg(state, g.id);
+    if (s.isNull() || (s["start"] | -1) != g.start || (s["stop"] | -1) != g.stop) return false;
+  }
+  return true;
+}
+
+/** Devuelve las centrales al look (y a la topología) de antes del Pomodoro. */
+void restoreCentral(const JsonDocument &snap, JsonArray segs) {
+  const bool parallel = snap["par"] | false;
+  auto add = [&](const Seg &g) {
+    JsonObject s = segs.add<JsonObject>();
+    copyLook(snap["seg"], s);
+    setGeometry(s, g);
+    s["frz"] = false;  // la barra dejó el segmento congelado
+  };
+  if (!parallel) return add(kNormal[kCentral]);
+  for (const Seg &g : kParallel) {
+    if (g.id != 0 && g.id != 2) add(g);
+  }
 }
 
 /** Agrega un rango [desde, hasta) relativo al segmento central a la lista "i" de WLED. */
@@ -59,10 +106,7 @@ void Controller::begin() {
       recovered_ = true;
       JsonDocument payload;
       payload["on"] = snap["on"];
-      JsonObject seg = payload["seg"].to<JsonArray>().add<JsonObject>();
-      copyLook(snap["seg"], seg);
-      seg["id"] = kCentral;
-      seg["frz"] = false;
+      restoreCentral(snap, payload["seg"].to<JsonArray>());
       if (wled_.post(payload)) clearSnapshot();
     } else {
       clearSnapshot();
@@ -112,20 +156,29 @@ bool Controller::setColor(uint8_t r, uint8_t g, uint8_t b) {
   JsonArray segs = p["seg"].to<JsonArray>();
   for (int id = 0; id < 3; ++id) {
     JsonObject s = segs.add<JsonObject>();
-    s["id"] = id;
+    setGeometry(s, kNormal[id]);
     s["fx"] = solid;
     JsonArray c = s["col"].to<JsonArray>().add<JsonArray>();
     c.add(r); c.add(g); c.add(b);
   }
+  removeExtras(segs);
   return applyLook(p);
 }
 
 bool Controller::setEffect(const EffectDef &def) {
   JsonDocument p;
   JsonArray segs = p["seg"].to<JsonArray>();
-  for (int id = 0; id < 3; ++id) {
-    const char *look = (id != kCentral && def.laterals) ? def.laterals : def.look;
-    if (!renderLook(wled_, look, id, segs.add<JsonObject>())) return false;
+  auto add = [&](const Seg &g) {
+    const bool lateral = g.id == 0 || g.id == 2;
+    JsonObject s = segs.add<JsonObject>();
+    setGeometry(s, g);
+    return renderLook(wled_, lateral && def.laterals ? def.laterals : def.look, g.id, s);
+  };
+  if (def.parallel) {
+    for (const Seg &g : kParallel) if (!add(g)) return false;
+  } else {
+    for (const Seg &g : kNormal) if (!add(g)) return false;
+    removeExtras(segs);
   }
   // Un efecto de audio no se ve si el micrófono está apagado en el usermod.
   if (def.audio) p["AudioReactive"]["on"] = true;
@@ -156,6 +209,7 @@ bool Controller::startPomodoro(int minutes) {
     if (!wled_.getState(state)) return false;
     snapshot_.clear();
     snapshot_["on"] = state["on"] | true;
+    snapshot_["par"] = matches(state, kParallel);  // al terminar vuelve a las 3 columnas
     copyLook(findSeg(state, kCentral), snapshot_["seg"].to<JsonObject>());
   }
 
@@ -167,7 +221,11 @@ bool Controller::startPomodoro(int minutes) {
   JsonDocument p;
   p["on"] = true;
   p["lor"] = 2;
-  fillProgress(p["seg"].to<JsonArray>().add<JsonObject>(), 0.0f);
+  JsonArray segs = p["seg"].to<JsonArray>();
+  JsonObject bar = segs.add<JsonObject>();
+  setGeometry(bar, kNormal[kCentral]);  // la barra necesita el central completo
+  fillProgress(bar, 0.0f);
+  removeExtras(segs);
   if (!wled_.post(p)) {
     phase_ = prev;
     if (wasIdle) snapshot_.clear();
@@ -260,10 +318,7 @@ void Controller::finish() {
   p["lor"] = lor();
   if (!snapshot_["seg"].isNull()) {
     p["on"] = snapshot_["on"];
-    JsonObject seg = p["seg"].to<JsonArray>().add<JsonObject>();
-    copyLook(snapshot_["seg"], seg);
-    seg["id"] = kCentral;
-    seg["frz"] = false;  // la barra dejó el segmento congelado
+    restoreCentral(snapshot_, p["seg"].to<JsonArray>());
   }
   if (wled_.post(p)) clearSnapshot();  // si falla, el snapshot sigue en NVS para el reinicio
   snapshot_.clear();
@@ -314,11 +369,8 @@ void Controller::commitAmbilight(bool on, bool notify) {
 
 bool Controller::enforce(JsonDocument &state) {
   JsonArrayConst segs = state["seg"].as<JsonArrayConst>();
-  bool topoOk = segs.size() == 3;
-  for (int id = 0; topoOk && id < 3; ++id) {
-    JsonObjectConst s = findSeg(state, id);
-    topoOk = !s.isNull() && (s["start"] | -1) == kSegments[id].start && (s["stop"] | -1) == kSegments[id].stop;
-  }
+  // La paralela también vale (la puso el efecto Música), salvo durante un Pomodoro.
+  const bool topoOk = matches(state, kNormal) || (!pomodoroActive() && matches(state, kParallel));
 
   JsonDocument fix;
   if (!topoOk) {
@@ -330,9 +382,7 @@ bool Controller::enforce(JsonDocument &state) {
       JsonObject s = out.add<JsonObject>();
       // Un segmento existente conserva su look; los nuevos heredan el del segmento 0.
       if (findSeg(state, id).isNull() && !base.isNull()) copyLook(base, s);
-      s["id"] = id;
-      s["start"] = kSegments[id].start;
-      s["stop"] = kSegments[id].stop;
+      setGeometry(s, kNormal[id]);
     }
     for (JsonObjectConst s : segs) {
       int id = s["id"] | -1;

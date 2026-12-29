@@ -1,0 +1,34 @@
+diff --git a/wled00/FX.cpp b/wled00/FX.cpp
+index 99ded1b..ecb6b20 100644
+--- a/wled00/FX.cpp
++++ b/wled00/FX.cpp
+@@ -6812,6 +6812,20 @@ void mode_gravcenter_base(unsigned mode) {
+ 
+   um_data_t *um_data = getAudioData();
+   float   volumeSmth  = *(float*)  um_data->u_data[0];
++  if (mode == 2 && SEGMENT.check1) { // Gravimeter "By band": loudest of the GEQ bands custom1..custom2 (0-15) instead of overall volume
++    const uint8_t *fftResult = (uint8_t*)um_data->u_data[2];
++    const unsigned lo = min((unsigned)SEGMENT.custom1, 15U);
++    const unsigned hi = constrain((unsigned)SEGMENT.custom2, lo, 15U);
++    uint8_t level = 0;
++    for (unsigned b = lo; b <= hi; b++) level = max(level, fftResult[b]);
++    // same dynamics as the volume limiter defaults (rise 80ms, fall 1400ms); raw GEQ bands drop much faster and look jumpy
++    float smoothed = SEGENV.aux0 / 256.0f;
++    const float dt = constrain((int)(strip.now - SEGENV.step), 1, 1000);
++    smoothed += constrain((float)level - smoothed, -196.0f * dt / 1400.0f, 196.0f * dt / 80.0f);
++    SEGENV.aux0 = (uint16_t)(constrain(smoothed, 0.0f, 255.0f) * 256.0f);
++    SEGENV.step = strip.now;
++    volumeSmth = smoothed;
++  }
+ 
+   if(mode == 1) SEGMENT.fade_out(253);  // //Gravcentric
+   else if(mode == 2) SEGMENT.fade_out(249);  // Gravimeter
+@@ -6906,7 +6920,7 @@ static const char _data_FX_MODE_GRAVCENTRIC[] PROGMEM = "Gravcentric@Rate of fal
+ void mode_gravimeter(void) {                // Gravmeter. By Andrew Tuline.
+  mode_gravcenter_base(2);
+ }
+-static const char _data_FX_MODE_GRAVIMETER[] PROGMEM = "Gravimeter@Rate of fall,Sensitivity;!,!;!;1v;ix=128,m12=2,si=0"; // Circle, Beatsin
++static const char _data_FX_MODE_GRAVIMETER[] PROGMEM = "Gravimeter@Rate of fall,Sensitivity,Low band (0-15),High band (0-15),,By band;!,!;!;1vf;ix=128,m12=2,si=0"; // Circle, Beatsin
+ 
+ 
+ ///////////////////////

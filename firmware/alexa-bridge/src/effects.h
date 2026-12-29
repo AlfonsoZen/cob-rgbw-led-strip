@@ -13,6 +13,7 @@ struct EffectDef {
   const char *look;     // los 3 segmentos...
   const char *laterals; // ...salvo que esto sobreescriba los laterales (o nullptr)
   bool audio;           // enciende el micrófono (usermod AudioReactive)
+  bool parallel;        // las 3 centrales como columnas paralelas (SEGMENTS_PARALLEL)
 };
 
 extern const EffectDef EFFECTS[];

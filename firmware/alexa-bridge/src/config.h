@@ -12,6 +12,13 @@
 // Tras cortar las tiras: {0,48}, {48,156}, {156,204}.
 #define SEGMENTS_INIT { {0, 60}, {60, 180}, {180, 240} }
 
+// Topología alterna, solo para efectos `parallel` (Música): cada central es su propio
+// segmento, así las 3 suben a la vez en lugar de recorrerse en serie por el zig-zag.
+// {id, inicio, fin, invertido}: todas empiezan abajo, en la primera fila visible (mismas
+// columnas que POMODORO_COLUMNS: recalcular junto con ellas al cortar).
+#define SEGMENTS_PARALLEL \
+  { {0, 0, 60, false}, {1, 60, 94, true}, {2, 180, 240, false}, {3, 106, 140, false}, {4, 140, 174, true} }
+
 // ── SinricPro ───────────────────────────────────────────────────────────────────
 // Instance IDs que asigna el portal a las capacidades de las plantillas. Si el
 // portal muestra otros, cambiarlos aquí (los comandos sin instancia también se aceptan).
